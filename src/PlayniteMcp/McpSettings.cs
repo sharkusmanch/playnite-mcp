@@ -23,6 +23,9 @@ namespace PlayniteMcp
         /// <summary>Lets the game control tools install, uninstall and start games; they also need <see cref="AllowModifications"/>.</summary>
         public bool AllowGameControl { get; set; } = false;
 
+        /// <summary>Steam library install_game uses when none is given: a path or drive letter; empty means the one with the most free space.</summary>
+        public string DefaultSteamLibrary { get; set; }
+
         /// <summary>Game changes the write tools may make per rolling hour; 0 means no limit.</summary>
         public int MaxChangesPerHour { get; set; } = DefaultMaxChangesPerHour;
 
@@ -56,6 +59,7 @@ namespace PlayniteMcp
         public int Port { get; set; } = McpSettings.DefaultPort;
         public bool AllowModifications { get; set; } = false;
         public bool AllowGameControl { get; set; } = false;
+        public string DefaultSteamLibrary { get; set; }
         public int MaxChangesPerHour { get; set; } = McpSettings.DefaultMaxChangesPerHour;
 
         /// <summary>Plain-text token written by earlier versions. Read once, then replaced by <see cref="ProtectedToken"/>.</summary>

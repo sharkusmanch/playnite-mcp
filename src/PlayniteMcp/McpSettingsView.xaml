@@ -60,6 +60,12 @@
             <CheckBox Content="Allow game control (install, uninstall, start)" IsChecked="{Binding AllowGameControl}" Margin="0,20,0,0" />
             <TextBlock Margin="0,6,0,0" TextWrapping="Wrap" Opacity="0.75"
                        Text="Lets connected AI assistants install, uninstall and start games on this PC. Needs &quot;Allow modifications&quot; too, and the full-access token. Steam games are installed and uninstalled silently through the running Steam client (an unofficial method); other launchers may show a dialog here that someone has to confirm. Uninstalling deletes the game's files. When off, assistants still see these tools, but they refuse to run and tell the assistant to ask you to enable this option." />
+            <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
+                <TextBlock Text="Default Steam library:" VerticalAlignment="Center" Margin="0,0,10,0" />
+                <TextBox Width="220" Text="{Binding DefaultSteamLibrary, UpdateSourceTrigger=PropertyChanged}" />
+            </StackPanel>
+            <TextBlock Margin="0,6,0,0" TextWrapping="Wrap" Opacity="0.75"
+                       Text="Where Steam games go when the assistant does not name a library: a drive letter (E) or a Steam library folder (E:\SteamLibrary). Empty: the Steam library with the most free space. It must be a library Steam already has (Steam > Settings > Storage); if it is missing, installs without a library are refused." />
 
             <TextBlock Text="Claude Code" FontWeight="Bold" Margin="0,25,0,6" />
             <TextBlock TextWrapping="Wrap" Opacity="0.75" Margin="0,0,0,6"

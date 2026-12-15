@@ -18,6 +18,7 @@ namespace PlayniteMcp
         private string readOnlyToken;
         private bool allowModifications;
         private bool allowGameControl;
+        private string defaultSteamLibrary;
         private int maxChangesPerHour;
 
         public McpSettingsViewModel(PlayniteMcpPlugin plugin)
@@ -68,6 +69,12 @@ namespace PlayniteMcp
         {
             get => allowGameControl;
             set => SetValue(ref allowGameControl, value);
+        }
+
+        public string DefaultSteamLibrary
+        {
+            get => defaultSteamLibrary;
+            set => SetValue(ref defaultSteamLibrary, value);
         }
 
         public int MaxChangesPerHour
@@ -138,6 +145,7 @@ namespace PlayniteMcp
             settings.ReadOnlyToken = ReadOnlyToken;
             settings.AllowModifications = AllowModifications;
             settings.AllowGameControl = AllowGameControl;
+            settings.DefaultSteamLibrary = string.IsNullOrWhiteSpace(DefaultSteamLibrary) ? null : DefaultSteamLibrary.Trim();
             settings.MaxChangesPerHour = MaxChangesPerHour;
             plugin.ApplySettings(settings);
         }
@@ -169,6 +177,11 @@ namespace PlayniteMcp
                 errors.Add("The read-only token must differ from the full-access token.");
             }
 
+            if (!string.IsNullOrWhiteSpace(DefaultSteamLibrary) && !Tools.GameControlTool.IsLibraryReference(DefaultSteamLibrary))
+            {
+                errors.Add("Default Steam library must be a drive letter (E) or a full folder path (E:\\SteamLibrary).");
+            }
+
             return errors.Count == 0;
         }
 
@@ -180,6 +193,7 @@ namespace PlayniteMcp
             ReadOnlyToken = settings.ReadOnlyToken;
             AllowModifications = settings.AllowModifications;
             AllowGameControl = settings.AllowGameControl;
+            DefaultSteamLibrary = settings.DefaultSteamLibrary;
             MaxChangesPerHour = settings.MaxChangesPerHour;
         }
 

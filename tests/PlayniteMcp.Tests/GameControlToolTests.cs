@@ -168,6 +168,70 @@ namespace PlayniteMcp.Tests
         }
 
         [Test]
+        public void ChooseLibrary_UsesTheDefaultSetting_ButARequestWins_AndAMissingDefaultIsRefused()
+        {
+            var libraries = new List<SteamLibraryFolder>
+            {
+                new SteamLibraryFolder { Index = "0", Path = @"C:\Program Files (x86)\Steam", FreeBytes = 900 },
+                new SteamLibraryFolder { Index = "1", Path = @"E:\SteamLibrary", FreeBytes = 50 }
+            };
+
+            // The default beats free space: C has more room, but the user chose E.
+            Assert.That(GameControlTool.ChooseLibrary(libraries, null, "", "E", out var how).Path, Is.EqualTo(@"E:\SteamLibrary"));
+            Assert.That(how, Is.EqualTo(GameControlTool.ChosenByDefault));
+            Assert.That(GameControlTool.ChooseLibrary(libraries, "C", "", "E", out how).Path, Is.EqualTo(@"C:\Program Files (x86)\Steam"));
+            Assert.That(how, Is.EqualTo(GameControlTool.ChosenAsRequested));
+            Assert.That(GameControlTool.ChooseLibrary(libraries, null, "", null, out how).Path, Is.EqualTo(@"C:\Program Files (x86)\Steam"));
+            Assert.That(how, Is.EqualTo(GameControlTool.ChosenByFreeSpace));
+
+            // A default that is gone (drive removed) never falls back to another drive.
+            var e = Assert.Throws<McpToolException>(() => GameControlTool.ChooseLibrary(libraries, null, "Nothing was installed.", "D", out _));
+            Assert.That(e.Message, Does.StartWith("No Steam library matches the default Steam library 'D' (Playnite MCP Server settings)")
+                .And.EndWith("ask the user to fix the default in the settings. Nothing was installed."));
+        }
+
+        [TestCase("E", true)]
+        [TestCase("e:", true)]
+        [TestCase(@"E:\", true)]
+        [TestCase(@"E:\SteamLibrary", true)]
+        [TestCase("E:/Games/Steam Library", true)]
+        [TestCase("SteamLibrary", false)]
+        [TestCase(@"\\nas\games", false)]
+        [TestCase(@"E:\a:b", false)]
+        public void LibraryReferences_AreDriveLettersOrFullPaths(string text, bool valid)
+        {
+            Assert.That(GameControlTool.IsLibraryReference(text), Is.EqualTo(valid));
+        }
+
+        [Test]
+        public void Install_UsesTheDefaultLibrary_AndSaysSo()
+        {
+            var game = SteamGame();
+            var tool = new InstallGameTool(playnite.Api, gate, watchers, defaultLibrary: steam.LibraryDir);
+            Assert.That(tool.Description, Does.Contain($"default: '{steam.LibraryDir}', set by the user"));
+            var result = tool.Run(Ids(game));
+            Assert.That((string)result["steam_library"]["chosen"], Is.EqualTo(GameControlTool.ChosenByDefault));
+
+            var refused = new InstallGameTool(playnite.Api, gate, watchers, defaultLibrary: @"Q:\Nowhere");
+            var other = SteamGame(appId: 620);
+            Assert.That(Error(() => refused.Run(Ids(other))), Does.Contain("default Steam library"));
+            Assert.That(steam.Started, Has.Count.EqualTo(1));
+        }
+
+        [Test]
+        public void InstallStatus_WithoutIds_ListsTheLibrariesAndTheDefault()
+        {
+            var result = new GetInstallStatusTool(playnite.Api, watchers).Run("{}");
+            Assert.That(result["steam_libraries"].Select(l => (string)l["path"]), Does.Contain(steam.LibraryDir));
+            Assert.That((string)result["install_default"]["chosen"], Is.EqualTo(GameControlTool.ChosenByFreeSpace));
+            Assert.That(result["default_setting"], Is.Null);
+
+            var missing = new GetInstallStatusTool(playnite.Api, watchers, "Q").Run("{}");
+            Assert.That((string)missing["default_setting"], Is.EqualTo("Q"));
+            Assert.That((string)missing["install_default_error"], Does.Contain("default Steam library 'Q'"));
+        }
+
+        [Test]
         public void SteamNotRunning_IsRefusedWithoutStartingIt()
         {
             var game = SteamGame();

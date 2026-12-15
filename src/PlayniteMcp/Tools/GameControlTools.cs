@@ -126,11 +126,11 @@ namespace PlayniteMcp.Tools
             public string Exe;
             public List<SteamLibraryFolder> Libraries;
             public SteamLibraryFolder Target;
-            public bool TargetRequested;
+            public string ChosenBy;
             public Dictionary<long, AppManifest> Manifests = new Dictionary<long, AppManifest>();
         }
 
-        protected SteamPlan PlanSteam(IEnumerable<long> appIds, bool chooseLibrary, string requestedLibrary, string nothing)
+        protected SteamPlan PlanSteam(IEnumerable<long> appIds, bool chooseLibrary, string requestedLibrary, string nothing, string defaultLibrary = null)
         {
             var client = Steam.Client;
             var exe = client.SteamPath == null ? null : client.SteamExe;
@@ -147,8 +147,7 @@ namespace PlayniteMcp.Tools
             var plan = new SteamPlan { Exe = exe, Libraries = Steam.Libraries(withFreeSpace: chooseLibrary) };
             if (chooseLibrary)
             {
-                plan.Target = ChooseLibrary(plan.Libraries, requestedLibrary, nothing);
-                plan.TargetRequested = requestedLibrary != null;
+                plan.Target = ChooseLibrary(plan.Libraries, requestedLibrary, nothing, defaultLibrary, out plan.ChosenBy);
             }
 
             foreach (var appId in appIds)
@@ -159,19 +158,53 @@ namespace PlayniteMcp.Tools
             return plan;
         }
 
-        /// <summary>The library named by a path or drive letter, or the one with the most free space.</summary>
-        public static SteamLibraryFolder ChooseLibrary(List<SteamLibraryFolder> libraries, string requested, string nothing = "")
+        public const string ChosenAsRequested = "as requested";
+        public const string ChosenByDefault = "default library (Playnite MCP Server settings)";
+        public const string ChosenByFreeSpace = "most free space";
+
+        /// <summary>A drive letter (E, E:, E:\) or a full drive path, as 'steam_library' and the default setting take.</summary>
+        public static bool IsLibraryReference(string text)
+        {
+            text = text?.Trim().Replace('/', '\\') ?? "";
+            return Regex.IsMatch(text, @"^[A-Za-z](:\\?)?$") || Regex.IsMatch(text, @"^[A-Za-z]:\\[^:*?""<>|]*$");
+        }
+
+        /// <summary>
+        /// The library named by <paramref name="requested"/>, else by the user's default setting, else the one with the most
+        /// free space. A default that matches no library is refused rather than silently replaced.
+        /// </summary>
+        public static SteamLibraryFolder ChooseLibrary(List<SteamLibraryFolder> libraries, string requested, string nothing = "") =>
+            ChooseLibrary(libraries, requested, nothing, null, out _);
+
+        public static SteamLibraryFolder ChooseLibrary(List<SteamLibraryFolder> libraries, string requested, string nothing, string defaultLibrary, out string chosenBy)
         {
             if (libraries.Count == 0)
             {
                 throw new McpToolException($"No Steam library folder was found. {nothing}".Trim());
             }
 
+            if (requested == null && !string.IsNullOrWhiteSpace(defaultLibrary))
+            {
+                chosenBy = ChosenByDefault;
+                return Match(libraries, defaultLibrary, $"the default Steam library '{defaultLibrary}' (Playnite MCP Server settings)",
+                    "Give 'steam_library', or ask the user to fix the default in the settings.", nothing);
+            }
+
             if (requested == null)
             {
+                chosenBy = ChosenByFreeSpace;
                 return libraries.Where(l => l.FreeBytes != null).OrderByDescending(l => l.FreeBytes).FirstOrDefault() ?? libraries[0];
             }
 
+            chosenBy = ChosenAsRequested;
+            return Match(libraries, requested, $"'{requested}'", "", nothing);
+        }
+
+        private static SteamLibraryFolder Match(List<SteamLibraryFolder> libraries, string requested, string what, string notFoundHint, string nothing)
+        {
+            var hint = notFoundHint.Length > 0 && what.StartsWith("the default", StringComparison.Ordinal)
+                ? notFoundHint
+                : "Give the full path as 'steam_library'.";
             var text = requested.Trim().Replace('/', '\\');
             var drive = Regex.IsMatch(text, @"^[A-Za-z](:\\?)?$");
             var matches = drive
@@ -186,10 +219,10 @@ namespace PlayniteMcp.Tools
             if (matches.Count > 1)
             {
                 throw new McpToolException($"Several Steam libraries are on drive {text.Substring(0, 1).ToUpperInvariant()}: {string.Join("; ", matches.Select(DescribeLibrary))}. " +
-                    $"Give the full path as 'steam_library'. {nothing}".Trim());
+                    $"{hint} {nothing}".Trim());
             }
 
-            throw new McpToolException($"No Steam library matches '{requested}'. Steam libraries: {known}. {nothing}".Trim());
+            throw new McpToolException($"No Steam library matches {what}. Steam libraries: {known}. {notFoundHint} {nothing}".Replace("  ", " ").Trim());
         }
 
         public static string DescribeLibrary(SteamLibraryFolder library) =>
@@ -294,17 +327,22 @@ namespace PlayniteMcp.Tools
         public const int MaxIds = 10;
         private const string Nothing = "Nothing was installed.";
 
-        public InstallGameTool(IPlayniteAPI api, WriteGate gate, SteamWatchers watchers, TimeSpan? confirmationWait = null)
+        private readonly string defaultLibrary;
+
+        public InstallGameTool(IPlayniteAPI api, WriteGate gate, SteamWatchers watchers, TimeSpan? confirmationWait = null, string defaultLibrary = null)
             : base(api, gate, watchers, confirmationWait)
         {
+            this.defaultLibrary = string.IsNullOrWhiteSpace(defaultLibrary) ? null : defaultLibrary.Trim();
         }
 
         public override string Name => "install_game";
 
         public override string Description =>
             $"Install up to {MaxIds} games on the PC. Steam games (Steam must be running) download silently into 'steam_library' " +
-            "(default: most free space); follow with get_install_status. Other games go through their launcher, which may need " +
-            "someone at the PC to confirm.";
+            $"(default: {DefaultText}; get_install_status without ids lists the libraries); follow with get_install_status. " +
+            "Other games go through their launcher, which may need someone at the PC to confirm.";
+
+        private string DefaultText => defaultLibrary == null ? "most free space" : $"'{defaultLibrary}', set by the user";
 
         public override JObject InputSchema => new JObject
         {
@@ -315,7 +353,7 @@ namespace PlayniteMcp.Tools
                 ["steam_library"] = new JObject
                 {
                     ["type"] = "string",
-                    ["description"] = "Steam games only: library folder path or drive letter (e.g. \"E\"). Default: most free space."
+                    ["description"] = "Steam games only: library folder path or drive letter (e.g. \"E\")."
                 }
             },
             ["required"] = new JArray("ids")
@@ -341,7 +379,7 @@ namespace PlayniteMcp.Tools
                 throw new McpToolException($"'steam_library' only applies to Steam games. {Nothing}");
             }
 
-            var plan = steamTargets.Count > 0 ? PlanSteam(steamTargets.Select(t => t.AppId.Value), true, requestedLibrary, Nothing) : null;
+            var plan = steamTargets.Count > 0 ? PlanSteam(steamTargets.Select(t => t.AppId.Value), true, requestedLibrary, Nothing, defaultLibrary) : null;
             var callId = NewCallId();
             var rows = OnUiThread(() => StartSteamInstalls(targets, plan, callId));
 
@@ -369,7 +407,7 @@ namespace PlayniteMcp.Tools
                 {
                     ["path"] = plan.Target.Path,
                     ["free_gb"] = plan.Target.FreeBytes == null ? null : (JToken)Gigabytes(plan.Target.FreeBytes.Value),
-                    ["chosen"] = plan.TargetRequested ? "as requested" : "most free space"
+                    ["chosen"] = plan.ChosenBy
                 };
                 result["steam_note"] = "Steam downloads in the background; use get_install_status to follow it. Playnite is updated when Steam " +
                     "reports the game fully installed. Untested: a game with a EULA or other prompt before installing may wait for someone at the PC.";
@@ -1037,18 +1075,21 @@ namespace PlayniteMcp.Tools
 
         private readonly IPlayniteAPI api;
         private readonly SteamWatchers watchers;
+        private readonly string defaultLibrary;
 
-        public GetInstallStatusTool(IPlayniteAPI api, SteamWatchers watchers)
+        public GetInstallStatusTool(IPlayniteAPI api, SteamWatchers watchers, string defaultLibrary = null)
         {
             this.api = api;
             this.watchers = watchers;
+            this.defaultLibrary = string.IsNullOrWhiteSpace(defaultLibrary) ? null : defaultLibrary.Trim();
         }
 
         public string Name => "get_install_status";
 
         public string Description =>
             $"Install state of up to {MaxIds} games: Playnite's view (installed, installing, running, folder) and for Steam games the Steam " +
-            "client's (state flags, bytes downloaded of total, library, last content-log line). Use it to follow install_game and uninstall_game.";
+            "client's (state flags, bytes downloaded of total, library, last content-log line). Use it to follow install_game and uninstall_game. " +
+            "Without ids: the Steam libraries with free space and which one install_game uses by default.";
 
         public JObject InputSchema => new JObject
         {
@@ -1059,10 +1100,9 @@ namespace PlayniteMcp.Tools
                 {
                     ["type"] = "array",
                     ["items"] = new JObject { ["type"] = "string" },
-                    ["description"] = $"Ids of the games (from search_games), up to {MaxIds}."
+                    ["description"] = $"Ids of the games (from search_games), up to {MaxIds}. Omit to list the Steam libraries."
                 }
-            },
-            ["required"] = new JArray("ids")
+            }
         };
 
         private class Row
@@ -1074,7 +1114,12 @@ namespace PlayniteMcp.Tools
 
         public object Execute(JObject arguments)
         {
-            var ids = Args.StringList(arguments, "ids") ?? throw new McpToolException("'ids' is required.");
+            var ids = Args.StringList(arguments, "ids");
+            if (ids == null || ids.Count == 0)
+            {
+                return Libraries();
+            }
+
             if (ids.Count > MaxIds)
             {
                 throw new McpToolException($"At most {MaxIds} games per call.");
@@ -1160,6 +1205,53 @@ namespace PlayniteMcp.Tools
                 result["not_found"] = notFound;
             }
 
+            return result;
+        }
+
+        /// <summary>Steam's libraries, their free space, and the one install_game picks when given no library.</summary>
+        private JObject Libraries()
+        {
+            var steam = watchers.Steam;
+            if (steam.Client.SteamPath == null)
+            {
+                return new JObject { ["steam_error"] = "Steam is not installed on this PC (no SteamPath in the registry)." };
+            }
+
+            List<SteamLibraryFolder> libraries;
+            try
+            {
+                libraries = steam.Libraries(withFreeSpace: true);
+            }
+            catch (Exception e) when (e is System.IO.IOException || e is UnauthorizedAccessException || e is FormatException)
+            {
+                return new JObject { ["steam_error"] = "Could not read Steam's library list (it may be writing it; try again): " + e.Message };
+            }
+
+            var result = new JObject
+            {
+                ["steam_libraries"] = new JArray(libraries.Select(l => new JObject
+                {
+                    ["path"] = l.Path,
+                    ["free_gb"] = l.FreeBytes == null ? null : (JToken)GameControlTool.Gigabytes(l.FreeBytes.Value)
+                }))
+            };
+
+            try
+            {
+                var chosen = GameControlTool.ChooseLibrary(libraries, null, "", defaultLibrary, out var chosenBy);
+                result["install_default"] = new JObject { ["path"] = chosen.Path, ["chosen"] = chosenBy };
+            }
+            catch (McpToolException e)
+            {
+                result["install_default_error"] = e.Message;
+            }
+
+            if (defaultLibrary != null)
+            {
+                result["default_setting"] = defaultLibrary;
+            }
+
+            result["note"] = "Only libraries Steam already has can be used; a new drive is added in Steam (Settings > Storage).";
             return result;
         }
 

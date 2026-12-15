@@ -53,6 +53,7 @@ namespace PlayniteMcp
                 Port = stored.Port,
                 AllowModifications = stored.AllowModifications,
                 AllowGameControl = stored.AllowGameControl,
+                DefaultSteamLibrary = string.IsNullOrWhiteSpace(stored.DefaultSteamLibrary) ? null : stored.DefaultSteamLibrary.Trim(),
                 MaxChangesPerHour = Math.Max(0, stored.MaxChangesPerHour),
                 // A plain-text token is only migrated from files that have no encrypted one. Otherwise someone able to
                 // write config.json could plant a token they know by corrupting the encrypted one.
@@ -98,6 +99,7 @@ namespace PlayniteMcp
                 Port = settings.Port,
                 AllowModifications = settings.AllowModifications,
                 AllowGameControl = settings.AllowGameControl,
+                DefaultSteamLibrary = settings.DefaultSteamLibrary,
                 MaxChangesPerHour = settings.MaxChangesPerHour,
                 ProtectedToken = TokenProtection.Protect(settings.Token),
                 ProtectedReadOnlyToken = TokenProtection.Protect(settings.ReadOnlyToken)
@@ -193,8 +195,8 @@ namespace PlayniteMcp
                 new ListImportExclusionsTool(PlayniteApi),
                 new AddImportExclusionsTool(PlayniteApi, gate),
                 new RemoveImportExclusionsTool(PlayniteApi, gate),
-                new GetInstallStatusTool(PlayniteApi, watchers),
-                new InstallGameTool(PlayniteApi, gate, watchers),
+                new GetInstallStatusTool(PlayniteApi, watchers, Settings.DefaultSteamLibrary),
+                new InstallGameTool(PlayniteApi, gate, watchers, defaultLibrary: Settings.DefaultSteamLibrary),
                 new UninstallGameTool(PlayniteApi, gate, watchers),
                 new StartGameTool(PlayniteApi, gate, watchers)
             };
