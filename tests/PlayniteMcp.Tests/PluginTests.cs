@@ -115,7 +115,7 @@ namespace PlayniteMcp.Tests
             Assert.That(tools.Select(t => (string)t["name"]), Is.EqualTo(new[]
             {
                 "get_library_stats", "get_library_health", "search_games", "get_game", "list_values", "get_recently_played", "get_most_played",
-                "get_playnite_info", "get_running_game", "list_emulators", "set_completion_status", "add_tags", "remove_tags", "set_favorite", "set_hidden", "set_user_score", "append_note",
+                "get_playnite_info", "get_running_game", "list_emulators", "find_duplicates", "find_metadata_gaps", "set_completion_status", "add_tags", "remove_tags", "set_favorite", "set_hidden", "set_user_score", "append_note",
                 "update_game_metadata", "set_game_image", "remove_games", "list_filter_presets", "save_filter_preset", "delete_filter_presets",
                 "apply_filter_preset", "select_games", "list_import_exclusions", "add_import_exclusions", "remove_import_exclusions"
             }));

@@ -123,6 +123,24 @@ namespace PlayniteMcp.Tools
         /// </summary>
         public static JObject Validate(JToken token)
         {
+            var filter = CheckKeys(token);
+            if (!filter.Properties().Any())
+            {
+                throw new McpToolException("'filter' needs at least one condition.");
+            }
+
+            return filter;
+        }
+
+        /// <summary>
+        /// A read tool's optional 'filter' object, which limits the games it looks at: the same checks as
+        /// <see cref="Validate"/>, but no filter (or an empty one) means every game the default filters keep.
+        /// </summary>
+        public static JObject Scope(JToken token) =>
+            token == null || token.Type == JTokenType.Null ? new JObject() : CheckKeys(token);
+
+        private static JObject CheckKeys(JToken token)
+        {
             if (!(token is JObject filter))
             {
                 throw new McpToolException("'filter' must be an object with search_games filters.");
@@ -144,11 +162,6 @@ namespace PlayniteMcp.Tools
             if (empty.Count > 0)
             {
                 throw new McpToolException($"Filter value(s) without content: {string.Join(", ", empty)}. Give real values or leave them out.");
-            }
-
-            if (!filter.Properties().Any())
-            {
-                throw new McpToolException("'filter' needs at least one condition.");
             }
 
             return filter;

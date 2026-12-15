@@ -156,6 +156,8 @@ namespace PlayniteMcp
                 new GetPlayniteInfoTool(PlayniteApi),
                 new GetRunningGameTool(PlayniteApi),
                 new ListEmulatorsTool(PlayniteApi),
+                new FindDuplicatesTool(PlayniteApi),
+                new FindMetadataGapsTool(PlayniteApi),
                 new SetCompletionStatusTool(PlayniteApi, gate),
                 new AddTagsTool(PlayniteApi, gate),
                 new RemoveTagsTool(PlayniteApi, gate),
