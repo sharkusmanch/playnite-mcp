@@ -153,6 +153,8 @@ namespace PlayniteMcp
                 new ListValuesTool(PlayniteApi),
                 new GetRecentlyPlayedTool(search),
                 new GetMostPlayedTool(search),
+                new FindDuplicatesTool(PlayniteApi),
+                new FindMetadataGapsTool(PlayniteApi),
                 new SetCompletionStatusTool(PlayniteApi, gate),
                 new AddTagsTool(PlayniteApi, gate),
                 new RemoveTagsTool(PlayniteApi, gate),

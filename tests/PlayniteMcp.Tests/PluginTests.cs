@@ -115,7 +115,7 @@ namespace PlayniteMcp.Tests
             Assert.That(tools.Select(t => (string)t["name"]), Is.EqualTo(new[]
             {
                 "get_library_stats", "get_library_health", "search_games", "get_game", "list_values", "get_recently_played", "get_most_played",
-                "set_completion_status", "add_tags", "remove_tags", "set_favorite", "set_hidden", "set_user_score", "append_note",
+                "find_duplicates", "find_metadata_gaps", "set_completion_status", "add_tags", "remove_tags", "set_favorite", "set_hidden", "set_user_score", "append_note",
                 "update_game_metadata", "set_game_image", "remove_games", "list_filter_presets", "save_filter_preset", "delete_filter_presets"
             }));
             Assert.That(tools.Count(t => ((string)t["description"]).StartsWith("[Disabled")), Is.EqualTo(writes ? 0 : 12));
