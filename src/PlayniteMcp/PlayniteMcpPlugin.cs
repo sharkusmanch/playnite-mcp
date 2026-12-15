@@ -54,6 +54,8 @@ namespace PlayniteMcp
             {
                 Enabled = stored.Enabled,
                 Port = stored.Port,
+                // An address that is not valid any more falls back to this PC only, never to every interface.
+                ListenAddress = PlayniteMcp.ListenAddress.Normalize(stored.ListenAddress) ?? PlayniteMcp.ListenAddress.Local,
                 AllowModifications = stored.AllowModifications,
                 AllowGameControl = stored.AllowGameControl,
                 DefaultSteamLibrary = string.IsNullOrWhiteSpace(stored.DefaultSteamLibrary) ? null : stored.DefaultSteamLibrary.Trim(),
@@ -100,6 +102,7 @@ namespace PlayniteMcp
             {
                 Enabled = settings.Enabled,
                 Port = settings.Port,
+                ListenAddress = settings.ListenAddress,
                 AllowModifications = settings.AllowModifications,
                 AllowGameControl = settings.AllowGameControl,
                 DefaultSteamLibrary = settings.DefaultSteamLibrary,
@@ -236,20 +239,22 @@ namespace PlayniteMcp
 
             try
             {
-                server = new McpHttpServer(handler, Settings.Port, Settings.Token, Settings.ReadOnlyToken);
+                server = new McpHttpServer(handler, Settings.Port, Settings.Token, Settings.ReadOnlyToken, listenAddress: Settings.ListenAddress);
                 server.Start();
-                ServerStatus = $"Running at {server.Endpoint}";
-                logger.Info($"Playnite MCP server listening on {server.Endpoint}");
+                ServerStatus = server.ListeningOn == PlayniteMcp.ListenAddress.Local
+                    ? $"Running at {server.Endpoint}"
+                    : $"Running at {server.Endpoint}, and reachable from other machines on {(server.ListeningOn == PlayniteMcp.ListenAddress.All ? "every network address of this PC" : server.ListeningOn)} port {Settings.Port}.";
+                logger.Info($"Playnite MCP server listening on {server.ListeningOn}:{Settings.Port}.");
             }
             catch (Exception e)
             {
                 server?.Dispose();
                 server = null;
-                ServerStatus = $"Failed to start on port {Settings.Port}: {e.Message}";
+                ServerStatus = PlayniteMcp.ListenAddress.StartFailure(e, Settings.ListenAddress, Settings.Port);
                 logger.Error(e, $"Failed to start Playnite MCP server on port {Settings.Port}.");
                 PlayniteApi.Notifications.Add(new NotificationMessage(
                     ServerErrorNotificationId,
-                    $"Playnite MCP server could not start on port {Settings.Port}: {e.Message} Choose another port in the extension settings.",
+                    $"Playnite MCP server could not start. {ServerStatus}",
                     NotificationType.Error));
             }
         }

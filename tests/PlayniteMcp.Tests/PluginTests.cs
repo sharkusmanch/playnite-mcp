@@ -61,9 +61,9 @@ namespace PlayniteMcp.Tests
 
         private string SavedReadOnlyToken() => TokenProtection.Unprotect(Saved().ProtectedReadOnlyToken);
 
-        private void Load(bool enabled = true, bool writes = false, bool gameControl = false)
+        private void Load(bool enabled = true, bool writes = false, bool gameControl = false, string listenAddress = null)
         {
-            data.Write(ConfigPath, JsonConvert.SerializeObject(new StoredSettings { Enabled = enabled, Port = port, ProtectedToken = TokenProtection.Protect("tok"), ProtectedReadOnlyToken = TokenProtection.Protect("ro"), AllowModifications = writes, AllowGameControl = gameControl }));
+            data.Write(ConfigPath, JsonConvert.SerializeObject(new StoredSettings { Enabled = enabled, Port = port, ProtectedToken = TokenProtection.Protect("tok"), ProtectedReadOnlyToken = TokenProtection.Protect("ro"), AllowModifications = writes, AllowGameControl = gameControl, ListenAddress = listenAddress ?? ListenAddress.Local }));
             plugin = new PlayniteMcpPlugin(playnite.Api);
         }
 
@@ -245,9 +245,9 @@ namespace PlayniteMcp.Tests
                 blocker.Start();
                 Load();
                 plugin.OnApplicationStarted(null);
-                Assert.That(ViewModel().Status, Does.StartWith($"Failed to start on port {port}: "));
+                Assert.That(ViewModel().Status, Is.EqualTo($"Port {port} is already in use by another program. Choose another port in the extension settings."));
                 playnite.Api.Notifications.Received(1).Add(Arg.Is<NotificationMessage>(n =>
-                    n.Id == "PlayniteMcp_ServerError" && n.Type == NotificationType.Error && n.Text.StartsWith($"Playnite MCP server could not start on port {port}: ")));
+                    n.Id == "PlayniteMcp_ServerError" && n.Type == NotificationType.Error && n.Text == $"Playnite MCP server could not start. Port {port} is already in use by another program. Choose another port in the extension settings."));
 
                 var other = Http.FreePort();
                 playnite.Api.Notifications.ClearReceivedCalls();
@@ -331,7 +331,7 @@ namespace PlayniteMcp.Tests
             settings.Port = 5000;
             settings.Token = "T";
 
-            Assert.That(changed, Is.EqualTo(new[] { "Port", "Endpoint", "ClaudeCommand", "ClaudeDesktopConfig", "JsonConfig", "Token", "ClaudeCommand", "ClaudeDesktopConfig", "JsonConfig" }));
+            Assert.That(changed, Is.EqualTo(new[] { "Port", "Endpoint", "ClaudeCommand", "ClaudeDesktopConfig", "JsonConfig", "UrlAclCommand", "FirewallCommand", "Token", "ClaudeCommand", "ClaudeDesktopConfig", "JsonConfig" }));
             Assert.That(settings.ClaudeCommand, Is.EqualTo(
                 "claude mcp add --transport http --scope user playnite http://127.0.0.1:5000/mcp --header \"Authorization: Bearer T\""));
             Assert.That(Json.Parse(settings.JsonConfig).Compact(), Is.EqualTo(
@@ -481,5 +481,67 @@ namespace PlayniteMcp.Tests
             Load();
             UiThread.Dispatcher.Invoke(() => Assert.That(plugin.GetSettingsView(false), Is.InstanceOf<McpSettingsView>()));
         }
+        [Test]
+        public void ListenAddress_DefaultsToThisPc_AndABadStoredOneFallsBackToIt()
+        {
+            plugin = new PlayniteMcpPlugin(playnite.Api);
+            Assert.That(ViewModel().ListenAddress, Is.EqualTo("127.0.0.1"));
+            plugin = null;
+
+            // Never to every interface: an address that is not valid any more means this PC only.
+            Load(listenAddress: "not-an-address");
+            Assert.That(ViewModel().ListenAddress, Is.EqualTo("127.0.0.1"));
+            plugin.OnApplicationStarted(null);
+            Assert.That(ViewModel().Status, Is.EqualTo($"Running at http://127.0.0.1:{port}/mcp"));
+            Rpc(port, "tok", "{\"id\":1,\"method\":\"tools/list\"}");
+        }
+
+        [Test]
+        public void ListenAddress_IsCheckedNormalizedAndSaved()
+        {
+            Load();
+            var settings = ViewModel();
+            Assert.That(settings.IsRemote, Is.False);
+
+            settings.ListenAddress = "1.2";
+            Assert.That(settings.VerifySettings(out var errors), Is.False);
+            Assert.That(errors, Has.Some.StartsWith("Listen address must be"));
+
+            settings.ListenAddress = "100.64.0.7";
+            Assert.That(settings.IsRemote, Is.True);
+            Assert.That(settings.Endpoint, Is.EqualTo($"http://100.64.0.7:{port}/mcp"));
+            Assert.That(settings.ClaudeCommand, Does.Contain($"http://100.64.0.7:{port}/mcp"));
+            Assert.That(settings.UrlAclCommand, Does.Contain($"http://+:{port}/"));
+
+            settings.ListenAddress = " LOCALHOST ";
+            Assert.That(settings.VerifySettings(out _), Is.True);
+            settings.EndEdit();
+            Assert.That(Saved().ListenAddress, Is.EqualTo("127.0.0.1"));
+        }
+
+        [Test]
+        public void ListeningOnEveryInterface_RunsOrSaysWhichReservationIsMissing()
+        {
+            Load();
+            plugin.OnApplicationStarted(null);
+            var settings = ViewModel();
+            settings.ListenAddress = "*";
+            settings.EndEdit();
+
+            // Without administrator rights Windows refuses the prefix until it is reserved; as administrator (CI) it runs.
+            if (ViewModel().Status.StartsWith("Running"))
+            {
+                Assert.That(ViewModel().Status, Is.EqualTo(
+                    $"Running at http://127.0.0.1:{port}/mcp, and reachable from other machines on every network address of this PC port {port}."));
+                Rpc(port, "tok", "{\"id\":1,\"method\":\"tools/list\"}");
+            }
+            else
+            {
+                Assert.That(ViewModel().Status, Does.Contain("access denied").And.Contain("netsh http add urlacl url=http://+:" + port + "/"));
+            }
+
+            Assert.That(Saved().ListenAddress, Is.EqualTo("*"));
+        }
+
     }
 }

@@ -4,6 +4,9 @@
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
              mc:Ignorable="d" d:DesignWidth="600">
+    <UserControl.Resources>
+        <BooleanToVisibilityConverter x:Key="Visible" />
+    </UserControl.Resources>
     <ScrollViewer VerticalScrollBarVisibility="Auto">
         <StackPanel Margin="20">
             <CheckBox Content="Enable MCP server" IsChecked="{Binding Enabled}" />
@@ -46,6 +49,28 @@
             </Grid>
             <TextBlock Margin="0,6,0,0" TextWrapping="Wrap" Opacity="0.75"
                        Text="Clients using the read-only token can only use read tools, even when modifications are allowed. Tokens are stored encrypted for your Windows account." />
+            <StackPanel Orientation="Horizontal" Margin="0,20,0,0">
+                <TextBlock Text="Listen address:" VerticalAlignment="Center" Margin="0,0,10,0" />
+                <TextBox Width="160" Text="{Binding ListenAddress, UpdateSourceTrigger=PropertyChanged}" />
+            </StackPanel>
+            <TextBlock Margin="0,6,0,0" TextWrapping="Wrap" Opacity="0.75"
+                       Text="127.0.0.1 (default): only programs on this PC can connect. An IPv4 address of this PC (e.g. its Tailscale address) lets other machines on that network connect; * listens on every network interface, including your LAN." />
+            <StackPanel Visibility="{Binding IsRemote, Converter={StaticResource Visible}}">
+                <TextBlock Margin="0,8,0,0" TextWrapping="Wrap" FontWeight="Bold"
+                           Text="Other machines can now reach this server. Anyone who has a token gets its access, and plain HTTP sends the token unencrypted: prefer an encrypted network such as Tailscale, and give remote clients the read-only token unless they need to make changes." />
+                <TextBlock Margin="0,8,0,4" TextWrapping="Wrap" Opacity="0.75"
+                           Text="Windows only lets Playnite listen on such an address after a one-time URL reservation. Run in an administrator terminal:" />
+                <DockPanel>
+                    <Button DockPanel.Dock="Right" Content="Copy" Margin="10,0,0,0" VerticalAlignment="Top" Command="{Binding CopyUrlAclCommand}" />
+                    <TextBox IsReadOnly="True" TextWrapping="Wrap" Text="{Binding UrlAclCommand, Mode=OneWay}" />
+                </DockPanel>
+                <TextBlock Margin="0,8,0,4" TextWrapping="Wrap" Opacity="0.75"
+                           Text="and let the port through Windows Firewall (administrator PowerShell; add -RemoteAddress to limit who can connect, e.g. 100.64.0.0/10 for a Tailscale network):" />
+                <DockPanel>
+                    <Button DockPanel.Dock="Right" Content="Copy" Margin="10,0,0,0" VerticalAlignment="Top" Command="{Binding CopyFirewallCommand}" />
+                    <TextBox IsReadOnly="True" TextWrapping="Wrap" Text="{Binding FirewallCommand, Mode=OneWay}" />
+                </DockPanel>
+            </StackPanel>
 
             <CheckBox Content="Allow modifications" IsChecked="{Binding AllowModifications}" Margin="0,20,0,0" />
             <TextBlock Margin="0,6,0,0" TextWrapping="Wrap" Opacity="0.75"

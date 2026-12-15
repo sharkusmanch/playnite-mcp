@@ -14,6 +14,7 @@ namespace PlayniteMcp
 
         private bool enabled;
         private int port;
+        private string listenAddress;
         private string token;
         private string readOnlyToken;
         private bool allowModifications;
@@ -30,6 +31,8 @@ namespace PlayniteMcp
             CopyClaudeCommandCommand = new RelayCommand(() => Copy(ClaudeCommand));
             CopyClaudeDesktopConfigCommand = new RelayCommand(() => Copy(ClaudeDesktopConfig));
             CopyJsonConfigCommand = new RelayCommand(() => Copy(JsonConfig));
+            CopyUrlAclCommand = new RelayCommand(() => Copy(UrlAclCommand));
+            CopyFirewallCommand = new RelayCommand(() => Copy(FirewallCommand));
             RegenerateTokenCommand = new RelayCommand(() => Token = McpSettings.GenerateToken());
             CopyReadOnlyTokenCommand = new RelayCommand(() => Copy(ReadOnlyToken));
             RegenerateReadOnlyTokenCommand = new RelayCommand(() => ReadOnlyToken = McpSettings.GenerateToken());
@@ -44,8 +47,21 @@ namespace PlayniteMcp
         public int Port
         {
             get => port;
-            set => SetValue(ref port, value, nameof(Port), nameof(Endpoint), nameof(ClaudeCommand), nameof(ClaudeDesktopConfig), nameof(JsonConfig));
+            set => SetValue(ref port, value, nameof(Port), nameof(Endpoint), nameof(ClaudeCommand), nameof(ClaudeDesktopConfig), nameof(JsonConfig), nameof(UrlAclCommand), nameof(FirewallCommand));
         }
+
+        public string ListenAddress
+        {
+            get => listenAddress;
+            set => SetValue(ref listenAddress, value, nameof(ListenAddress), nameof(IsRemote), nameof(Endpoint), nameof(ClaudeCommand), nameof(ClaudeDesktopConfig), nameof(JsonConfig));
+        }
+
+        /// <summary>Whether the chosen address lets other machines connect; the view then shows the setup commands and a warning.</summary>
+        public bool IsRemote => PlayniteMcp.ListenAddress.Normalize(ListenAddress) != null && !PlayniteMcp.ListenAddress.IsLocal(ListenAddress);
+
+        public string UrlAclCommand => PlayniteMcp.ListenAddress.UrlAclCommand(Port);
+
+        public string FirewallCommand => PlayniteMcp.ListenAddress.FirewallCommand(Port);
 
         public string Token
         {
@@ -85,7 +101,7 @@ namespace PlayniteMcp
 
         public string Status => plugin.ServerStatus;
 
-        public string Endpoint => $"http://127.0.0.1:{Port}/mcp";
+        public string Endpoint => PlayniteMcp.ListenAddress.Endpoint(ListenAddress, Port);
 
         public string ClaudeCommand =>
             $"claude mcp add --transport http --scope user playnite {Endpoint} --header \"Authorization: Bearer {Token}\"";
@@ -121,6 +137,8 @@ namespace PlayniteMcp
         public RelayCommand CopyClaudeCommandCommand { get; }
         public RelayCommand CopyClaudeDesktopConfigCommand { get; }
         public RelayCommand CopyJsonConfigCommand { get; }
+        public RelayCommand CopyUrlAclCommand { get; }
+        public RelayCommand CopyFirewallCommand { get; }
         public RelayCommand RegenerateTokenCommand { get; }
         public RelayCommand CopyReadOnlyTokenCommand { get; }
         public RelayCommand RegenerateReadOnlyTokenCommand { get; }
@@ -141,6 +159,7 @@ namespace PlayniteMcp
             var settings = plugin.Settings.Clone();
             settings.Enabled = Enabled;
             settings.Port = Port;
+            settings.ListenAddress = PlayniteMcp.ListenAddress.Normalize(ListenAddress) ?? PlayniteMcp.ListenAddress.Local;
             settings.Token = Token;
             settings.ReadOnlyToken = ReadOnlyToken;
             settings.AllowModifications = AllowModifications;
@@ -156,6 +175,11 @@ namespace PlayniteMcp
             if (Port < 1024 || Port > 65535)
             {
                 errors.Add("Port must be between 1024 and 65535.");
+            }
+
+            if (PlayniteMcp.ListenAddress.Normalize(ListenAddress) == null)
+            {
+                errors.Add("Listen address must be 127.0.0.1 (this PC only), an IPv4 address of this PC, or * for every network interface.");
             }
 
             if (string.IsNullOrWhiteSpace(Token))
@@ -189,6 +213,7 @@ namespace PlayniteMcp
         {
             Enabled = settings.Enabled;
             Port = settings.Port;
+            ListenAddress = settings.ListenAddress;
             Token = settings.Token;
             ReadOnlyToken = settings.ReadOnlyToken;
             AllowModifications = settings.AllowModifications;

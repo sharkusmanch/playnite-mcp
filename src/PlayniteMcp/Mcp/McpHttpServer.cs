@@ -12,7 +12,7 @@ using Playnite.SDK;
 namespace PlayniteMcp.Mcp
 {
     /// <summary>
-    /// MCP Streamable HTTP transport (JSON responses only, no SSE) on 127.0.0.1.
+    /// MCP Streamable HTTP transport (JSON responses only, no SSE) on 127.0.0.1, or the address chosen in the settings.
     /// </summary>
     public class McpHttpServer : IDisposable
     {
@@ -33,6 +33,7 @@ namespace PlayniteMcp.Mcp
 
         private readonly McpHandler handler;
         private readonly int port;
+        private readonly string listenAddress;
         private readonly byte[] tokenBytes;
         private readonly byte[] readOnlyTokenBytes;
         private readonly int maxBodyBytes;
@@ -41,13 +42,18 @@ namespace PlayniteMcp.Mcp
         private readonly TimeSpan bodyDeadline;
         private HttpListener listener;
 
-        public string Endpoint => $"http://127.0.0.1:{port}/mcp";
+        public string Endpoint => ListenAddress.Endpoint(listenAddress, port);
+
+        /// <summary>The address the listener is bound to: 127.0.0.1, an address of this PC, or * for every interface.</summary>
+        public string ListeningOn => ListenAddress.Normalize(listenAddress) ?? ListenAddress.Local;
 
         public McpHttpServer(McpHandler handler, int port, string token, string readOnlyToken = null,
-            int maxBodyBytes = DefaultMaxBodyBytes, int maxConcurrentRequests = DefaultMaxConcurrentRequests, TimeSpan? bodyDeadline = null)
+            int maxBodyBytes = DefaultMaxBodyBytes, int maxConcurrentRequests = DefaultMaxConcurrentRequests, TimeSpan? bodyDeadline = null,
+            string listenAddress = ListenAddress.Local)
         {
             this.handler = handler;
             this.port = port;
+            this.listenAddress = ListenAddress.Normalize(listenAddress) ?? throw new ArgumentException($"'{listenAddress}' is not a listen address.", nameof(listenAddress));
             // The supplied token is trimmed in IsAuthorized, so trim the configured one the same way.
             tokenBytes = Encoding.UTF8.GetBytes((token ?? string.Empty).Trim());
             readOnlyTokenBytes = string.IsNullOrWhiteSpace(readOnlyToken) ? null : Encoding.UTF8.GetBytes(readOnlyToken.Trim());
@@ -61,7 +67,7 @@ namespace PlayniteMcp.Mcp
         public void Start()
         {
             listener = new HttpListener();
-            listener.Prefixes.Add($"http://127.0.0.1:{port}/");
+            listener.Prefixes.Add(ListenAddress.Prefix(listenAddress, port));
             try
             {
                 // Without these a client that sends its body slowly holds a request slot indefinitely.

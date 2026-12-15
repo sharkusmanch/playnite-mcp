@@ -20,7 +20,7 @@ Ask things like:
 
 - **Live access:** the assistant queries Playnite's database directly, so answers always reflect your current library.
 - **Built for large libraries:** search supports filters, sorting and paging and returns compact rows, so thousands of games don't flood the assistant's context.
-- **Local and authenticated:** the server listens on `127.0.0.1` only and requires an access token. A separate read-only token gives clients the read tools and nothing else.
+- **Local and authenticated:** by default the server listens on `127.0.0.1` only, and every request needs an access token. A *Listen address* setting can open it to another network, such as a tailnet. A separate read-only token gives clients the read tools and nothing else.
 - **Read-only by default:** write tools exist but refuse to run until you enable *Allow modifications*. While writes are off, the assistant tells you how to turn them on instead of claiming it can't do it. Installing, uninstalling and starting games needs a second setting, *Allow game control*.
 
 ## Similar projects
@@ -87,7 +87,7 @@ Clients that support HTTP servers in an `mcp.json` file (for LM Studio: **Progra
 
 ### Open WebUI
 
-Add an MCP server of type *Streamable HTTP* with the URL `http://127.0.0.1:39821/mcp` and bearer authentication with your token. This only works if Open WebUI runs directly on the same Windows machine. A Docker container can't reach a server that listens on `127.0.0.1` of the host.
+Add an MCP server of type *Streamable HTTP* with the URL `http://127.0.0.1:39821/mcp` and bearer authentication with your token. This only works if Open WebUI runs directly on the same Windows machine. A Docker container can't reach a server that listens on `127.0.0.1` of the host; see *Reaching the server from other machines* below.
 
 ## Tools
 
@@ -171,7 +171,29 @@ Playnite's Steam add-on only watches installs it started itself. So for each Ste
 
 ## Privacy and security
 
-- The server only accepts connections from this computer (`127.0.0.1`). Every request needs an access token, and requests from web pages on other origins are rejected.
+- By default the server only accepts connections from this computer (`127.0.0.1`). Every request needs an access token, and requests from web pages on other origins are rejected.
+
+### Reaching the server from other machines
+
+The **Listen address** setting chooses where the server listens:
+- `127.0.0.1` (the default): only programs on this PC.
+- An IPv4 address of this PC, such as its Tailscale address: machines on that network.
+- `*`: every network interface, including your LAN.
+
+An address that is no longer valid when Playnite loads falls back to `127.0.0.1`, never to every interface.
+
+Windows lets a program that isn't running as administrator listen on another address only after a one-time URL reservation. The settings show both commands to run in an administrator terminal:
+
+```
+netsh http add urlacl url=http://+:39821/ user="DOMAIN\you"
+New-NetFirewallRule -DisplayName "Playnite MCP Server" -Direction Inbound -Protocol TCP -LocalPort 39821 -Action Allow
+```
+
+If the reservation is missing, the server status says so and names the command.
+
+Plain HTTP sends the token unencrypted. Prefer an encrypted network such as Tailscale, limit the firewall rule with `-RemoteAddress` (e.g. `100.64.0.0/10`), and give remote clients the read-only token unless they need to make changes.
+
+A Tailscale address can change. If the chosen address is no longer on the PC, the server doesn't start and its status says why. Listening on `*` avoids that, at the cost of also listening on the LAN.
 - There are two tokens. The **full-access token** can use write tools when *Allow modifications* is on. The **read-only token** can never use them; give it to any client that only needs to read.
 - Tokens are stored in `config.json` encrypted with Windows DPAPI for your account, so other Windows accounts can't read them. Programs running under your own account still can. If the file is copied to another account or PC, the tokens can't be decrypted there and new ones are generated.
 - Requests are limited to 256 KiB and 8 at a time, 2 of which only the full-access token can use. JSON-RPC batches are refused, and a client must send its whole request within 10 seconds.
