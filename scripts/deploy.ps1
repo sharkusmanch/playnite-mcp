@@ -8,7 +8,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $project = Join-Path $PSScriptRoot '..\src\PlayniteMcp\PlayniteMcp.csproj'
-$target = Join-Path $env:APPDATA 'Playnite\Extensions\PlayniteMcp'
+$target = Join-Path $env:APPDATA 'Playnite\Extensions\PlayniteMcpFork'
 $playniteExe = Join-Path $env:LOCALAPPDATA 'Playnite\Playnite.DesktopApp.exe'
 
 dotnet build $project -c $Configuration

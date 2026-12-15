@@ -1,10 +1,10 @@
-Id: PlayniteMcp_147fd9df-a4bd-498d-a4cd-78a4d2c4cc31
-Name: Playnite MCP Server
-Author: TinOnIT
+Id: PlayniteMcpFork_91541e68-421b-45d8-9e16-aa33d1ff269b
+Name: Playnite MCP Server (sharkusmanch fork)
+Author: TinOnIT, sharkusmanch
 Version: 0.2.0
 Module: PlayniteMcp.dll
 Type: GenericPlugin
 Icon: icon.png
 Links:
   - Name: GitHub
-    Url: https://github.com/tinonitsoft/playnite-mcp
+    Url: https://github.com/sharkusmanch/playnite-mcp

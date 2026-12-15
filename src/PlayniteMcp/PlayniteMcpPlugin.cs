@@ -16,7 +16,7 @@ namespace PlayniteMcp
 
         private McpHttpServer server;
 
-        public override Guid Id { get; } = Guid.Parse("147fd9df-a4bd-498d-a4cd-78a4d2c4cc31");
+        public override Guid Id { get; } = Guid.Parse("91541e68-421b-45d8-9e16-aa33d1ff269b");
 
         internal McpSettings Settings { get; private set; }
 

@@ -21,7 +21,7 @@ namespace PlayniteMcp.Tests
     /// </summary>
     public class PluginTests
     {
-        private const string ConfigPath = @"147fd9df-a4bd-498d-a4cd-78a4d2c4cc31\config.json";
+        private const string ConfigPath = @"91541e68-421b-45d8-9e16-aa33d1ff269b\config.json";
         private static readonly MethodInfo initSerialization = typeof(Serialization).GetMethod("Init", BindingFlags.Static | BindingFlags.NonPublic);
 
         private FakePlaynite playnite;

@@ -1,0 +1,22 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    # The plugin targets .NET Framework 4.6.2 and the tests run on it, so this needs Windows.
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Build
+        run: dotnet build src/PlayniteMcp/PlayniteMcp.csproj -c Release -warnaserror
+
+      - name: Test
+        run: dotnet test tests/PlayniteMcp.Tests -c Release --logger "console;verbosity=normal"

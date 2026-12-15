@@ -4,6 +4,8 @@
 
 # Playnite MCP Server
 
+> **Fork of [tinonitsoft/playnite-mcp](https://github.com/tinonitsoft/playnite-mcp).** It has its own add-on ID (`PlayniteMcpFork_91541e68-421b-45d8-9e16-aa33d1ff269b`), so Playnite treats it as a separate add-on and never offers upstream's updates over it. Don't run it alongside upstream: both default to port 39821.
+
 A [Playnite](https://playnite.link) extension that runs a local [Model Context Protocol](https://modelcontextprotocol.io) (MCP) server, so AI assistants such as Claude Code, Claude Desktop, LM Studio or Open WebUI can search and organize your game library live.
 
 Ask things like:
@@ -30,7 +32,7 @@ This extension stays deliberately narrow: a native MCP server for asking about a
 
 ## Installation
 
-1. Download the latest `.pext` file from [Releases](https://github.com/tinonitsoft/playnite-mcp/releases).
+1. Build a package with `./scripts/pack.ps1` (see *Building from source*); it is written to `dist/`.
 2. Double-click it, or drag it onto the Playnite window, and confirm the installation.
 3. Restart Playnite.
 
@@ -134,9 +136,10 @@ Requires the .NET SDK 8 or newer. Visual Studio isn't needed; the project target
 dotnet build src/PlayniteMcp/PlayniteMcp.csproj    # build
 ./scripts/deploy.ps1 -Restart                      # build, copy into Playnite's Extensions folder, restart Playnite
 ./scripts/pack.ps1                                 # build a Release version and pack it into dist/*.pext
+dotnet test tests/PlayniteMcp.Tests                # run the tests
 ```
 
-`manifests/` contains the installer manifest and the add-on database manifest.
+Tests for known, still-unfixed bugs are marked `[KnownBug]` and skipped. Set `PLAYNITEMCP_STRICT=1` to run them, and `TEST_CULTURE` (for example `th-TH`) to run the suite under another culture.
 
 ## License
 
