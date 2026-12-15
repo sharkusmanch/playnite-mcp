@@ -1,0 +1,259 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Net.Http;
+using System.Reflection;
+using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
+using NSubstitute;
+using NUnit.Framework;
+using Playnite.SDK;
+using Playnite.SDK.Data;
+using PlayniteMcp.Mcp;
+
+namespace PlayniteMcp.Tests
+{
+    /// <summary>
+    /// Plugin startup and settings against real config files in a temp folder. Installing a serializer is
+    /// internal to the SDK, so a Newtonsoft-backed one is set by reflection.
+    /// The server is only ever started on a free port, never the default one the user's Playnite may hold.
+    /// </summary>
+    public class PluginTests
+    {
+        private const string ConfigPath = @"147fd9df-a4bd-498d-a4cd-78a4d2c4cc31\config.json";
+        private static readonly MethodInfo initSerialization = typeof(Serialization).GetMethod("Init", BindingFlags.Static | BindingFlags.NonPublic);
+
+        private FakePlaynite playnite;
+        private TempDir data;
+        private PlayniteMcpPlugin plugin;
+        private int port;
+
+        [SetUp]
+        public void SetUp()
+        {
+            var serializer = Substitute.For<IDataSerializer>();
+            serializer.ToJson(Arg.Any<object>(), Arg.Any<bool>()).Returns(c => JsonConvert.SerializeObject(c.ArgAt<object>(0)));
+            serializer.FromJsonFile<McpSettings>(Arg.Any<string>()).Returns(c => JsonConvert.DeserializeObject<McpSettings>(File.ReadAllText(c.ArgAt<string>(0))));
+            initSerialization.Invoke(null, new object[] { serializer });
+
+            playnite = new FakePlaynite();
+            data = new TempDir();
+            playnite.Api.Paths.ExtensionsDataPath.Returns(data.Path);
+            port = Http.FreePort();
+        }
+
+        [TearDown]
+        public void TearDown()
+        {
+            plugin?.OnApplicationStopped(null);
+            plugin = null;
+            playnite.Dispose();
+            data.Dispose();
+            initSerialization.Invoke(null, new object[] { null });
+        }
+
+        private McpSettings Saved() => JsonConvert.DeserializeObject<McpSettings>(File.ReadAllText(Path.Combine(data.Path, ConfigPath)));
+
+        private void Load(bool enabled = true, bool writes = false)
+        {
+            data.Write(ConfigPath, JsonConvert.SerializeObject(new McpSettings { Enabled = enabled, Port = port, Token = "tok", AllowModifications = writes }));
+            plugin = new PlayniteMcpPlugin(playnite.Api);
+        }
+
+        private McpSettingsViewModel ViewModel() => (McpSettingsViewModel)plugin.GetSettings(false);
+
+        private static JObject Rpc(int port, string token, string body)
+        {
+            var response = Http.Send($"http://127.0.0.1:{port}/mcp", HttpMethod.Post, body, ("Authorization", "Bearer " + token));
+            Assert.That((int)response.StatusCode, Is.EqualTo(200));
+            return Json.Parse(response.Text());
+        }
+
+        [Test]
+        public void FirstRun_SavesSafeDefaultsAndAFreshToken()
+        {
+            plugin = new PlayniteMcpPlugin(playnite.Api);
+            var saved = Saved();
+            Assert.That(saved.Token, Does.Match("^[A-Za-z0-9_-]{43}$"));
+            Assert.That(saved.Enabled, Is.True);
+            Assert.That(saved.Port, Is.EqualTo(39821));
+            Assert.That(saved.AllowModifications, Is.False);
+            Assert.That(McpSettings.GenerateToken(), Is.Not.EqualTo(saved.Token));
+        }
+
+        [Test]
+        public void LaterRuns_KeepTheSavedToken()
+        {
+            Load();
+            Assert.That(ViewModel().Token, Is.EqualTo("tok"));
+            Assert.That(Saved().Token, Is.EqualTo("tok"));
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void Start_ServesEveryToolAndDescribesWhetherWritesAreAllowed(bool writes)
+        {
+            Load(writes: writes);
+            plugin.OnApplicationStarted(null);
+
+            Assert.That(ViewModel().Status, Is.EqualTo($"Running at http://127.0.0.1:{port}/mcp"));
+            var init = Rpc(port, "tok", "{\"id\":1,\"method\":\"initialize\"}")["result"];
+            Assert.That((string)init["serverInfo"]["version"], Is.EqualTo(typeof(PlayniteMcpPlugin).Assembly.GetName().Version.ToString(3)));
+            Assert.That(((string)init["instructions"]).Contains("Modifications are currently disabled"), Is.EqualTo(!writes));
+
+            var tools = Rpc(port, "tok", "{\"id\":1,\"method\":\"tools/list\"}")["result"]["tools"];
+            Assert.That(tools.Select(t => (string)t["name"]), Is.EqualTo(new[]
+            {
+                "get_library_stats", "get_library_health", "search_games", "get_game", "list_values", "get_recently_played", "get_most_played",
+                "set_completion_status", "add_tags", "remove_tags", "set_favorite", "set_hidden", "set_user_score", "append_note"
+            }));
+            Assert.That(tools.Count(t => ((string)t["description"]).StartsWith("[Disabled")), Is.EqualTo(writes ? 0 : 7));
+        }
+
+        [Test]
+        public void WriteCall_ChangesTheLibraryOnlyWhenAllowed()
+        {
+            var game = playnite.Game("G");
+            var call = "{\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"set_favorite\",\"arguments\":{\"ids\":[\"" + game.Id + "\"],\"favorite\":true}}}";
+            Load();
+            plugin.OnApplicationStarted(null);
+            Assert.That((bool)Rpc(port, "tok", call)["result"]["isError"], Is.True);
+            Assert.That(game.Favorite, Is.False);
+
+            var settings = ViewModel();
+            settings.AllowModifications = true;
+            settings.EndEdit();
+            Assert.That((bool)Rpc(port, "tok", call)["result"]["isError"], Is.False);
+            Assert.That(game.Favorite, Is.True);
+        }
+
+        [Test]
+        public void Disabled_DoesNotListen()
+        {
+            Load(enabled: false);
+            plugin.OnApplicationStarted(null);
+            Assert.That(ViewModel().Status, Is.EqualTo("Server is disabled."));
+            Assert.Throws<HttpRequestException>(() => Http.Send($"http://127.0.0.1:{port}/mcp", HttpMethod.Post, "{}"));
+        }
+
+        [Test]
+        public void Stop_ClosesThePort()
+        {
+            Load();
+            plugin.OnApplicationStarted(null);
+            Rpc(port, "tok", "{\"id\":1,\"method\":\"ping\"}");
+            plugin.OnApplicationStopped(null);
+            Assert.Throws<HttpRequestException>(() => Http.Send($"http://127.0.0.1:{port}/mcp", HttpMethod.Post, "{}"));
+        }
+
+        [Test]
+        public void PortInUse_NotifiesTheUserAndMovingPortRecovers()
+        {
+            using (var blocker = new McpHttpServer(null, port, "x"))
+            {
+                blocker.Start();
+                Load();
+                plugin.OnApplicationStarted(null);
+                Assert.That(ViewModel().Status, Does.StartWith($"Failed to start on port {port}: "));
+                playnite.Api.Notifications.Received(1).Add(Arg.Is<NotificationMessage>(n =>
+                    n.Id == "PlayniteMcp_ServerError" && n.Type == NotificationType.Error && n.Text.StartsWith($"Playnite MCP server could not start on port {port}: ")));
+
+                var other = Http.FreePort();
+                playnite.Api.Notifications.ClearReceivedCalls();
+                var settings = ViewModel();
+                settings.Port = other;
+                settings.EndEdit();
+                playnite.Api.Notifications.Received(1).Remove("PlayniteMcp_ServerError");
+                Assert.That(Rpc(other, "tok", "{\"id\":1,\"method\":\"ping\"}")["result"].Compact(), Is.EqualTo("{}"));
+            }
+        }
+
+        [Test]
+        public void SavingSettings_PersistsThemAndRestartsWithTheNewToken()
+        {
+            Load();
+            plugin.OnApplicationStarted(null);
+            var settings = ViewModel();
+            settings.RegenerateTokenCommand.Execute(null);
+            var token = settings.Token;
+            Assert.That(token, Does.Match("^[A-Za-z0-9_-]{43}$"));
+            Assert.That(Saved().Token, Is.EqualTo("tok"), "not saved before EndEdit");
+
+            settings.EndEdit();
+            Assert.That(Saved().Token, Is.EqualTo(token));
+            Rpc(port, token, "{\"id\":1,\"method\":\"ping\"}");
+            Assert.That((int)Http.Send($"http://127.0.0.1:{port}/mcp", HttpMethod.Post, "{}", ("Authorization", "Bearer tok")).StatusCode, Is.EqualTo(401));
+        }
+
+        [Test]
+        public void CancelEdit_RestoresTheSavedValues()
+        {
+            Load();
+            var settings = ViewModel();
+            settings.Port = 5000;
+            settings.Token = "changed";
+            settings.Enabled = false;
+            settings.AllowModifications = true;
+            settings.CancelEdit();
+            Assert.That((settings.Port, settings.Token, settings.Enabled, settings.AllowModifications), Is.EqualTo((port, "tok", true, false)));
+        }
+
+        [Test]
+        public void BeginEdit_ReloadsSavedValuesAndRefreshesTheStatus()
+        {
+            Load();
+            var settings = ViewModel();
+            plugin.OnApplicationStarted(null);
+            settings.Token = "changed";
+            var changed = new List<string>();
+            settings.PropertyChanged += (_, e) => changed.Add(e.PropertyName);
+            settings.BeginEdit();
+            Assert.That(settings.Token, Is.EqualTo("tok"));
+            Assert.That(changed, Does.Contain("Status"));
+            Assert.That(settings.Status, Is.EqualTo($"Running at http://127.0.0.1:{port}/mcp"));
+        }
+
+        [TestCase(1023, "t", "Port must be between 1024 and 65535.")]
+        [TestCase(1024, "t", "")]
+        [TestCase(65535, "t", "")]
+        [TestCase(65536, "t", "Port must be between 1024 and 65535.")]
+        [TestCase(5000, " ", "Access token must not be empty.")]
+        [TestCase(0, "", "Port must be between 1024 and 65535.|Access token must not be empty.")]
+        public void VerifySettings(int newPort, string token, string expected)
+        {
+            Load();
+            var settings = ViewModel();
+            settings.Port = newPort;
+            settings.Token = token;
+            Assert.That(settings.VerifySettings(out var errors), Is.EqualTo(expected == ""));
+            Assert.That(string.Join("|", errors), Is.EqualTo(expected));
+        }
+
+        [Test]
+        public void ClientConfigurations_FollowThePortAndToken()
+        {
+            Load();
+            var settings = ViewModel();
+            var changed = new List<string>();
+            settings.PropertyChanged += (_, e) => changed.Add(e.PropertyName);
+            settings.Port = 5000;
+            settings.Token = "T";
+
+            Assert.That(changed, Is.EqualTo(new[] { "Port", "Endpoint", "ClaudeCommand", "ClaudeDesktopConfig", "JsonConfig", "Token", "ClaudeCommand", "ClaudeDesktopConfig", "JsonConfig" }));
+            Assert.That(settings.ClaudeCommand, Is.EqualTo(
+                "claude mcp add --transport http --scope user playnite http://127.0.0.1:5000/mcp --header \"Authorization: Bearer T\""));
+            Assert.That(Json.Parse(settings.JsonConfig).Compact(), Is.EqualTo(
+                "{\"mcpServers\":{\"playnite\":{\"url\":\"http://127.0.0.1:5000/mcp\",\"headers\":{\"Authorization\":\"Bearer T\"}}}}"));
+            Assert.That(Json.Parse(settings.ClaudeDesktopConfig).Compact(), Is.EqualTo(
+                "{\"mcpServers\":{\"playnite\":{\"command\":\"npx\",\"args\":[\"-y\",\"mcp-remote\",\"http://127.0.0.1:5000/mcp\",\"--header\",\"Authorization:${AUTH_HEADER}\"],\"env\":{\"AUTH_HEADER\":\"Bearer T\"}}}}"));
+        }
+
+        [Test]
+        public void SettingsView_Loads()
+        {
+            Load();
+            UiThread.Dispatcher.Invoke(() => Assert.That(plugin.GetSettingsView(false), Is.InstanceOf<McpSettingsView>()));
+        }
+    }
+}
