@@ -115,7 +115,6 @@ namespace PlayniteMcp.Tests
         }
 
         [Test]
-        [KnownBug("McpHandler.cs:44 reads 'method' outside the try block, so a non-string method throws (HTTP 500)")]
         public void RequestWithNonStringMethod_IsInvalid()
         {
             var reply = Send("{'id':1,'method':{}}");
@@ -202,7 +201,6 @@ namespace PlayniteMcp.Tests
         }
 
         [Test]
-        [KnownBug("McpHandler.cs:140 turns a non-object 'arguments' into {}, so the tool runs as if no filter was given")]
         public void ToolCall_ArgumentsNotAnObject_IsRejected()
         {
             Call("{'name':'read_thing','arguments':['a']}");

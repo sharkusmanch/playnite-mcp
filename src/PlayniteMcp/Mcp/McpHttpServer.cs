@@ -3,6 +3,7 @@ using System.IO;
 using System.Linq;
 using System.Net;
 using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
@@ -18,24 +19,51 @@ namespace PlayniteMcp.Mcp
         private static readonly ILogger logger = LogManager.GetLogger();
         private static readonly Encoding utf8 = new UTF8Encoding(false);
 
+        /// <summary>Largest request body accepted. Real MCP requests are a few kilobytes.</summary>
+        public const int DefaultMaxBodyBytes = 256 * 1024;
+
+        /// <summary>Requests handled at once; more are refused with 503 instead of queueing on the thread pool.</summary>
+        public const int DefaultMaxConcurrentRequests = 8;
+
+        /// <summary>How long a client may take to send its headers or its body before HTTP.sys drops it.</summary>
+        public static readonly TimeSpan ClientTimeout = TimeSpan.FromSeconds(10);
+
         private readonly McpHandler handler;
         private readonly int port;
         private readonly byte[] tokenBytes;
+        private readonly int maxBodyBytes;
+        private readonly SemaphoreSlim slots;
         private HttpListener listener;
 
         public string Endpoint => $"http://127.0.0.1:{port}/mcp";
 
-        public McpHttpServer(McpHandler handler, int port, string token)
+        public McpHttpServer(McpHandler handler, int port, string token,
+            int maxBodyBytes = DefaultMaxBodyBytes, int maxConcurrentRequests = DefaultMaxConcurrentRequests)
         {
             this.handler = handler;
             this.port = port;
-            tokenBytes = Encoding.UTF8.GetBytes(token);
+            // The supplied token is trimmed in IsAuthorized, so trim the configured one the same way.
+            tokenBytes = Encoding.UTF8.GetBytes((token ?? string.Empty).Trim());
+            this.maxBodyBytes = maxBodyBytes;
+            slots = new SemaphoreSlim(maxConcurrentRequests, maxConcurrentRequests);
         }
 
         public void Start()
         {
             listener = new HttpListener();
             listener.Prefixes.Add($"http://127.0.0.1:{port}/");
+            try
+            {
+                // Without these a client that sends its body slowly holds a request slot indefinitely.
+                listener.TimeoutManager.HeaderWait = ClientTimeout;
+                listener.TimeoutManager.EntityBody = ClientTimeout;
+                listener.TimeoutManager.IdleConnection = TimeSpan.FromSeconds(30);
+            }
+            catch (Exception e) when (e is PlatformNotSupportedException || e is HttpListenerException)
+            {
+                logger.Warn(e, "Could not set MCP listener timeouts.");
+            }
+
             listener.Start();
             Task.Run(AcceptLoop);
         }
@@ -78,6 +106,34 @@ namespace PlayniteMcp.Mcp
 
         private void HandleContext(HttpListenerContext context)
         {
+            var response = context.Response;
+            if (!slots.Wait(0))
+            {
+                try
+                {
+                    response.AddHeader("Retry-After", "1");
+                    WriteStatus(response, 503);
+                }
+                catch (Exception e)
+                {
+                    logger.Debug(e, "Could not refuse an MCP request over the concurrency limit.");
+                }
+
+                return;
+            }
+
+            try
+            {
+                HandleRequest(context);
+            }
+            finally
+            {
+                slots.Release();
+            }
+        }
+
+        private void HandleRequest(HttpListenerContext context)
+        {
             var request = context.Request;
             var response = context.Response;
             try
@@ -110,14 +166,24 @@ namespace PlayniteMcp.Mcp
                     return;
                 }
 
+                if (request.ContentLength64 > maxBodyBytes)
+                {
+                    WriteStatus(response, 413);
+                    return;
+                }
+
+                var body = ReadBody(request.InputStream);
+                if (body == null)
+                {
+                    // Chunked bodies carry no Content-Length, so the cap is enforced while reading.
+                    WriteStatus(response, 413);
+                    return;
+                }
+
                 JToken message;
                 try
                 {
-                    // Playnite's Newtonsoft 10 has no default depth limit (GHSA-5crp-9r3c-p9vr).
-                    using (var reader = new JsonTextReader(new StreamReader(request.InputStream, utf8)) { MaxDepth = 64 })
-                    {
-                        message = JToken.ReadFrom(reader);
-                    }
+                    message = Parse(body);
                 }
                 catch (JsonReaderException)
                 {
@@ -125,21 +191,21 @@ namespace PlayniteMcp.Mcp
                     return;
                 }
 
-                JToken reply;
-                if (message is JArray batch)
+                if (message is JArray)
                 {
-                    var replies = new JArray(batch.OfType<JObject>().Select(handler.Handle).Where(r => r != null));
-                    reply = replies.Count > 0 ? replies : null;
+                    // MCP removed JSON-RPC batching in protocol 2025-06-18. Refusing batches also keeps one
+                    // request from carrying an unbounded number of tool calls.
+                    WriteJson(response, 400, McpHandler.Error(null, -32600, "Invalid request: batches are not supported"));
+                    return;
                 }
-                else if (message is JObject single)
-                {
-                    reply = handler.Handle(single);
-                }
-                else
+
+                if (!(message is JObject single))
                 {
                     WriteJson(response, 400, McpHandler.Error(null, -32600, "Invalid request"));
                     return;
                 }
+
+                var reply = handler.Handle(single);
 
                 if (reply == null)
                 {
@@ -161,6 +227,47 @@ namespace PlayniteMcp.Mcp
                 catch
                 {
                 }
+            }
+        }
+
+        /// <summary>Reads the whole body, or returns null once it exceeds the size limit.</summary>
+        private byte[] ReadBody(Stream input)
+        {
+            using (var buffer = new MemoryStream())
+            {
+                var chunk = new byte[8192];
+                int read;
+                while ((read = input.Read(chunk, 0, chunk.Length)) > 0)
+                {
+                    if (buffer.Length + read > maxBodyBytes)
+                    {
+                        return null;
+                    }
+
+                    buffer.Write(chunk, 0, read);
+                }
+
+                return buffer.ToArray();
+            }
+        }
+
+        private static JToken Parse(byte[] body)
+        {
+            // Playnite's Newtonsoft 10 has no default depth limit (GHSA-5crp-9r3c-p9vr).
+            // DateParseHandling.None keeps ISO-looking text as strings for the tools.
+            using (var reader = new JsonTextReader(new StreamReader(new MemoryStream(body), utf8))
+            {
+                MaxDepth = 64,
+                DateParseHandling = DateParseHandling.None
+            })
+            {
+                var message = JToken.ReadFrom(reader);
+                if (reader.Read())
+                {
+                    throw new JsonReaderException("Unexpected content after the JSON message.");
+                }
+
+                return message;
             }
         }
 

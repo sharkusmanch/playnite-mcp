@@ -102,7 +102,6 @@ namespace PlayniteMcp.Tests
         }
 
         [Test]
-        [KnownBug("McpHttpServer.cs:32/175 trims the supplied token but not the configured one, so a padded token never matches")]
         public void ConfiguredTokenWithPadding_StillAuthenticates()
         {
             server.Dispose();
@@ -186,7 +185,6 @@ namespace PlayniteMcp.Tests
         }
 
         [Test]
-        [KnownBug("McpHttpServer.cs:119 reads one token and ignores the rest of the body")]
         public void TrailingGarbageAfterTheMessage_IsAParseError()
         {
             Assert.That((int)Post(Ping + " }garbage").StatusCode, Is.EqualTo(400));
@@ -209,7 +207,6 @@ namespace PlayniteMcp.Tests
         }
 
         [Test]
-        [KnownBug("McpHandler.cs:44 throws for a non-string method and the client gets an empty HTTP 500")]
         public void NonStringMethod_GetsAJsonRpcError()
         {
             var response = Post("{\"id\":1,\"method\":{}}");
@@ -218,7 +215,6 @@ namespace PlayniteMcp.Tests
         }
 
         [Test]
-        [KnownBug("McpHttpServer.cs:117 leaves DateParseHandling on, so text that looks like an ISO timestamp becomes a date token")]
         public void TimestampText_ReachesTheToolUnchanged()
         {
             tool.Body = a => new { type = a["a"].Type.ToString() };
@@ -226,33 +222,77 @@ namespace PlayniteMcp.Tests
             Assert.That((string)Json.Parse(response.Text())["result"]["content"][0]["text"], Is.EqualTo("{\"type\":\"String\"}"));
         }
 
-        [Test]
-        public void Batch_AnswersRequestsInOrderAndSkipsNotifications()
+        [TestCase("[]")]
+        [TestCase("[1]")]
+        [TestCase("[{\"method\":\"a\"},{\"method\":\"b\"}]")]
+        [TestCase("[{\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"read_thing\"}},{\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"read_thing\"}}]")]
+        public void Batches_AreRefusedAndNothingRuns(string body)
         {
-            var response = Post("[{\"id\":1,\"method\":\"ping\"},{\"method\":\"notifications/initialized\"},{\"id\":\"b\",\"method\":\"nope\"}]");
-            AssertReply(response, 200, "[" + Pong +
-                ",{\"jsonrpc\":\"2.0\",\"id\":\"b\",\"error\":{\"code\":-32601,\"message\":\"Method not found: nope\"}}]");
+            AssertReply(Post(body), 400,
+                "{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32600,\"message\":\"Invalid request: batches are not supported\"}}");
+            Assert.That(tool.Calls, Is.Empty);
+        }
+
+        private static string PingPaddedTo(int bytes) =>
+            "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\",\"pad\":\"" + new string('x', bytes - Ping.Length - 9) + "\"}";
+
+        [Test]
+        public void BodyAtTheLimit_IsServed()
+        {
+            var body = PingPaddedTo(McpHttpServer.DefaultMaxBodyBytes);
+            Assert.That(Encoding.UTF8.GetByteCount(body), Is.EqualTo(McpHttpServer.DefaultMaxBodyBytes));
+            AssertReply(Post(body), 200, Pong);
         }
 
         [Test]
-        public void BatchOfNotifications_Gets202()
+        public void BodyOverTheLimit_Gets413AndTheServerKeepsWorking()
         {
-            AssertReply(Post("[{\"method\":\"a\"},{\"method\":\"b\"}]"), 202, "");
+            AssertReply(Post(PingPaddedTo(McpHttpServer.DefaultMaxBodyBytes + 1)), 413, "");
+            AssertReply(Post(Ping), 200, Pong);
         }
 
         [Test]
-        [KnownBug("McpHttpServer.cs:131 answers an empty batch with 202; JSON-RPC 2.0 section 6 requires an Invalid Request error")]
-        public void EmptyBatch_IsInvalid()
+        public void ChunkedBodyOverTheLimit_Gets413()
         {
-            Assert.That(Post("[]").Text(), Does.Contain("-32600"));
+            // No Content-Length, so the limit has to be enforced while reading.
+            var chunk = new string('x', 64 * 1024);
+            var request = new StringBuilder($"POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {Token}\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n");
+            for (var i = 0; i < 5; i++)
+            {
+                request.Append($"{chunk.Length:X}\r\n{chunk}\r\n");
+            }
+
+            request.Append("0\r\n\r\n");
+            Assert.That(Http.Raw(port, request.ToString()), Does.StartWith("HTTP/1.1 413 "));
+            AssertReply(Post(Ping), 200, Pong);
         }
 
         [Test]
-        [KnownBug("McpHttpServer.cs:131 drops non-object batch entries; JSON-RPC 2.0 section 6 requires an Invalid Request error for each")]
-        public void BatchEntryThatIsNotAnObject_GetsAnError()
+        public void RequestsOverTheConcurrencyLimit_Get503()
         {
-            var replies = Json.ParseToken(Post("[1," + Ping + "]").Text());
-            Assert.That(replies.Count(), Is.EqualTo(2));
+            server.Dispose();
+            server = new McpHttpServer(new McpHandler("1.0.0", "", false, new IMcpTool[] { tool }), port, Token, maxConcurrentRequests: 1);
+            server.Start();
+
+            using (var entered = new ManualResetEventSlim())
+            using (var release = new ManualResetEventSlim())
+            {
+                tool.Body = _ =>
+                {
+                    entered.Set();
+                    return release.Wait(10000);
+                };
+                var slow = System.Threading.Tasks.Task.Run(() => Post("{\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"read_thing\"}}").Text());
+                Assert.That(entered.Wait(10000), Is.True);
+
+                var refused = Post(Ping);
+                AssertReply(refused, 503, "");
+                Assert.That(refused.Headers.RetryAfter.ToString(), Is.EqualTo("1"));
+
+                release.Set();
+                Assert.That(slow.Result, Does.Contain("\"text\":\"true\""));
+                AssertReply(Post(Ping), 200, Pong);
+            }
         }
 
         [Test]

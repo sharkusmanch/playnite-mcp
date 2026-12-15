@@ -41,9 +41,14 @@ namespace PlayniteMcp.Mcp
         public JObject Handle(JObject message)
         {
             var id = message["id"];
-            var method = message.Value<string>("method");
             var isNotification = id == null;
+            var methodToken = message["method"];
+            if (methodToken != null && methodToken.Type != JTokenType.String)
+            {
+                return isNotification ? null : Error(id, -32600, "Invalid request: method must be a string");
+            }
 
+            var method = (string)methodToken;
             if (method == null)
             {
                 // A response from the client (we never send requests) - nothing to do.
@@ -137,7 +142,14 @@ namespace PlayniteMcp.Mcp
                 return ToolResult(WritesDisabledMessage, isError: true);
             }
 
-            var arguments = parameters["arguments"] as JObject ?? new JObject();
+            // A non-object here must not fall back to {}: the tool would run as if no filter was given.
+            var argumentsToken = parameters["arguments"];
+            if (argumentsToken != null && argumentsToken.Type != JTokenType.Null && argumentsToken.Type != JTokenType.Object)
+            {
+                throw new JsonRpcException(-32602, "Invalid params: 'arguments' must be an object.");
+            }
+
+            var arguments = argumentsToken as JObject ?? new JObject();
 
             // Report typos instead of silently ignoring a filter the model thinks it applied.
             var known = (tool.InputSchema["properties"] as JObject)?.Properties().Select(p => p.Name).ToList() ?? new List<string>();
