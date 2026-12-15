@@ -87,7 +87,6 @@ namespace PlayniteMcp.Tests
 
         [Test]
         [SetCulture("th-TH")]
-        [KnownBug("GetLibraryHealthTool.cs:132 (also 110, 138, 473) formats dates with the current culture, giving Buddhist-era years on Thai Windows")]
         public void Error_DatesAreIsoUnderEveryCulture()
         {
             var time = now.AddHours(-1);

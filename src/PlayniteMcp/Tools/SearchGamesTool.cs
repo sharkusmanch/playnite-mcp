@@ -59,7 +59,7 @@ namespace PlayniteMcp.Tools
             var query = Args.String(args, "query");
             if (query != null)
             {
-                filters.Add(g => g.Name != null && g.Name.IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0);
+                filters.Add(g => LibraryIndex.ContainsText(g.Name, query));
             }
 
             foreach (var field in valueFilters)
@@ -177,10 +177,12 @@ namespace PlayniteMcp.Tools
                 ? withValue.OrderByDescending(x => x.Key, comparer)
                 : withValue.OrderBy(x => x.Key, comparer);
 
+            // The id breaks remaining ties so paging through games with identical names is stable.
             return ordered
                 .ThenBy(x => SortName(x.Game), comparer)
+                .ThenBy(x => x.Game.Id)
                 .Select(x => x.Game)
-                .Concat(keyed.Where(x => x.Key == null).Select(x => x.Game).OrderBy(SortName, comparer));
+                .Concat(keyed.Where(x => x.Key == null).Select(x => x.Game).OrderBy(SortName, comparer).ThenBy(g => g.Id));
         }
 
         private static IComparable SortName(Game game)

@@ -114,7 +114,7 @@ namespace PlayniteMcp.Tools
             // summary never repeats them; they stay in the fields named by untrusted_text_fields.
             foreach (var group in addonErrors.Where(g => g.StillFailing))
             {
-                problems.Add($"{group.Name}: {group.ErrorCount} error(s) in the last {days} days, latest {group.LastError:yyyy-MM-dd HH:mm}. " +
+                problems.Add($"{group.Name}: {group.ErrorCount} error(s) in the last {days} days, latest {group.LastError.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)}. " +
                     "See addon_errors for the logged messages.");
             }
 
@@ -138,13 +138,13 @@ namespace PlayniteMcp.Tools
                     addon = g.Name,
                     still_failing = g.StillFailing,
                     error_count = g.ErrorCount,
-                    last_error = g.LastError.ToString("yyyy-MM-dd HH:mm"),
+                    last_error = g.LastError.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture),
                     messages = g.Messages.Take(5).Select(m => new
                     {
                         message = m.Text,
                         detail = m.Detail,
                         count = m.Count,
-                        last = m.Last.ToString("yyyy-MM-dd HH:mm")
+                        last = m.Last.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)
                     })
                 }),
                 addon_log_error = logError,
@@ -483,7 +483,7 @@ namespace PlayniteMcp.Tools
                     source = g.Key,
                     games = g.Count(),
                     with_playtime = g.Count(x => x.Playtime > 0),
-                    last_played = g.Max(x => x.LastActivity)?.ToString("yyyy-MM-dd")
+                    last_played = LibraryIndex.FormatDate(g.Max(x => x.LastActivity))
                 })
                 .Where(s => s.with_playtime > 0)
                 .OrderByDescending(s => s.last_played)

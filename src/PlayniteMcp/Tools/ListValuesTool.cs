@@ -59,24 +59,32 @@ namespace PlayniteMcp.Tools
             var limit = Args.Int(arguments, "limit", 200, 1, 2000);
 
             var index = new LibraryIndex(api.Database);
-            var counts = new Dictionary<Guid, int>();
+            var map = index.NameMap(field);
+
+            // Values that differ only in case are listed once, so count games per name rather than per id:
+            // a game carrying both "RPG" and "rpg" counts once.
+            var counts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
             foreach (var game in index.Games)
             {
-                foreach (var id in field.GameIds(game).Distinct())
+                var names = field.GameIds(game)
+                    .Select(id => map.TryGetValue(id, out var name) ? name : null)
+                    .Where(name => !string.IsNullOrEmpty(name))
+                    .Distinct(StringComparer.OrdinalIgnoreCase);
+                foreach (var name in names)
                 {
-                    counts.TryGetValue(id, out var count);
-                    counts[id] = count + 1;
+                    counts.TryGetValue(name, out var count);
+                    counts[name] = count + 1;
                 }
             }
 
             // Companies are shared by developers and publishers, so only list the ones used in this role.
             var keepUnused = field != ValueField.Developers && field != ValueField.Publishers;
-            var values = index.NameMap(field)
-                .Select(kv => new { Name = kv.Value, Count = counts.TryGetValue(kv.Key, out var c) ? c : 0 })
-                .Where(v => !string.IsNullOrEmpty(v.Name) && (keepUnused || v.Count > 0))
-                .Where(v => query == null || v.Name.IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0)
-                .GroupBy(v => v.Name, StringComparer.OrdinalIgnoreCase)
-                .Select(g => new { Name = g.First().Name, Count = g.Sum(v => v.Count) })
+            var values = map.Values
+                .Where(name => !string.IsNullOrEmpty(name))
+                .GroupBy(name => name, StringComparer.OrdinalIgnoreCase)
+                .Select(g => new { Name = g.First(), Count = counts.TryGetValue(g.Key, out var c) ? c : 0 })
+                .Where(v => keepUnused || v.Count > 0)
+                .Where(v => query == null || LibraryIndex.ContainsText(v.Name, query))
                 .OrderByDescending(v => v.Count)
                 .ThenBy(v => v.Name, StringComparer.CurrentCultureIgnoreCase)
                 .ToList();

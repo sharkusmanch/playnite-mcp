@@ -109,7 +109,6 @@ namespace PlayniteMcp.Tests
 
         [Test]
         [SetCulture("th-TH")]
-        [KnownBug("LibraryIndex.cs:218 formats dates with the current culture, so Thai Windows reports Buddhist-era years")]
         public void Row_DatesAreIsoUnderEveryCulture()
         {
             Assert.That((string)tool.Run("{'query':'alpha'}")["games"][0]["last_played"], Is.EqualTo("2024-03-10"));
@@ -195,6 +194,29 @@ namespace PlayniteMcp.Tests
             }
 
             Assert.That(Names("{'query':'tie','sort':'playtime','order':'desc'}"), Is.EqualTo("Tie A,Tie B,Tie C"));
+        }
+
+        [TestCase("pokemon")]
+        [TestCase("POKÉMON")]
+        [TestCase("Pokémon")]
+        public void Query_IgnoresCaseAndAccents(string query)
+        {
+            playnite.Game("Pokémon Legends");
+            Assert.That(Names("{'query':'" + query + "'}"), Is.EqualTo("Pokémon Legends"));
+        }
+
+        [Test]
+        public void Paging_ThroughIdenticalNames_ReturnsEveryGameOnce()
+        {
+            var ids = Enumerable.Range(0, 30).Select(_ => playnite.Game("Same Name").Id.ToString()).ToList();
+            var seen = new System.Collections.Generic.List<string>();
+            for (var offset = 0; offset < 30; offset += 7)
+            {
+                var page = tool.Run("{'query':'same name','limit':7,'offset':" + offset + "}")["games"];
+                seen.AddRange(page.Select(g => (string)g["id"]));
+            }
+
+            Assert.That(seen, Is.EquivalentTo(ids));
         }
 
         [Test]

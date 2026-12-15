@@ -184,7 +184,6 @@ namespace PlayniteMcp.Tests
         }
 
         [Test]
-        [KnownBug("ListValuesTool.cs:79 sums the counts of merged values, so a game carrying both spellings counts twice")]
         public void GameWithBothSpellings_IsCountedOnce()
         {
             playnite.Game("1", g => g.TagIds = FakePlaynite.Ids(playnite.Tags, "RPG", "rpg"));
@@ -254,13 +253,12 @@ namespace PlayniteMcp.Tests
         }
 
         [Test]
-        [KnownBug("GetLibraryStatsTool.cs:42 does not replace a null platform name, and a null dictionary key fails the whole tool")]
         public void PlatformWithoutAName_DoesNotBreakTheSummary()
         {
             var nameless = new Platform();
             playnite.Platforms.Add(nameless);
             playnite.Game("1", g => g.PlatformIds = new List<Guid> { nameless.Id });
-            Assert.That(new GetLibraryStatsTool(playnite.Api).Run()["by_platform"].Compact(), Is.EqualTo("{\"(none)\":1}"));
+            Assert.That(new GetLibraryStatsTool(playnite.Api).Run()["by_platform"].Compact(), Is.EqualTo("{\"(unnamed)\":1}"));
         }
     }
 }
