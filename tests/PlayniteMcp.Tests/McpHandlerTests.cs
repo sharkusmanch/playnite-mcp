@@ -29,6 +29,75 @@ namespace PlayniteMcp.Tests
         public override string Name => "write_thing";
     }
 
+    public class StubGameControlTool : StubTool, IMcpGameControlTool
+    {
+        public override string Name => "control_thing";
+    }
+
+    public class GameControlGatingTests
+    {
+        private StubTool read;
+        private StubWriteTool write;
+        private StubGameControlTool control;
+
+        [SetUp]
+        public void SetUp()
+        {
+            read = new StubTool();
+            write = new StubWriteTool();
+            control = new StubGameControlTool();
+        }
+
+        private McpHandler Handler(bool writes, bool gameControl) =>
+            new McpHandler("1.2.3", "Be nice.", writes, new IMcpTool[] { read, write, control }, gameControl);
+
+        private static string[] Descriptions(McpHandler handler, bool canWrite = true) =>
+            handler.Handle(Json.Parse("{'id':1,'method':'tools/list'}"), canWrite)["result"]["tools"].Select(t => (string)t["description"]).ToArray();
+
+        private static JObject Call(McpHandler handler, string tool, bool canWrite = true) =>
+            (JObject)handler.Handle(Json.Parse("{'id':1,'method':'tools/call','params':{'name':'" + tool + "'}}"), canWrite)["result"];
+
+        [TestCase(false, false, "[Disabled: requires \"Allow modifications\" and \"Allow game control\" in the Playnite MCP Server extension settings.] Describes control_thing")]
+        [TestCase(false, true, "[Disabled: requires \"Allow modifications\" in the Playnite MCP Server extension settings.] Describes control_thing")]
+        [TestCase(true, false, "[Disabled: requires \"Allow game control\" in the Playnite MCP Server extension settings.] Describes control_thing")]
+        [TestCase(true, true, "Describes control_thing")]
+        public void GameControlTools_StayListedWithTheReasonTheyAreDisabled(bool writes, bool gameControl, string expected)
+        {
+            var descriptions = Descriptions(Handler(writes, gameControl));
+            Assert.That(descriptions[2], Is.EqualTo(expected));
+            Assert.That(descriptions[1].StartsWith("[Disabled"), Is.EqualTo(!writes), "write tools ignore the game control setting");
+            Assert.That(descriptions[0], Is.EqualTo("Describes read_thing"));
+        }
+
+        [Test]
+        public void ReadOnlyToken_DisablesGameControlToo()
+        {
+            Assert.That(Descriptions(Handler(true, true), canWrite: false)[2], Is.EqualTo("[Disabled: this connection uses the read-only access token.] Describes control_thing"));
+            Assert.That((string)Call(Handler(true, true), "control_thing", canWrite: false)["content"][0]["text"], Is.EqualTo(McpHandler.ReadOnlyAccessMessage));
+            Assert.That(control.Calls, Is.Empty);
+        }
+
+        [TestCase(false, false, McpHandler.GameControlAndWritesDisabledMessage)]
+        [TestCase(false, true, McpHandler.GameControlAndWritesDisabledMessage)]
+        [TestCase(true, false, McpHandler.GameControlDisabledMessage)]
+        public void GameControlCall_IsRefusedUnlessBothSettingsAreOn(bool writes, bool gameControl, string expected)
+        {
+            var result = Call(Handler(writes, gameControl), "control_thing");
+            Assert.That((bool)result["isError"], Is.True);
+            Assert.That((string)result["content"][0]["text"], Is.EqualTo(expected));
+            Assert.That(expected, Does.Contain("Add-ons > Extensions settings > Generic > Playnite MCP Server"));
+            Assert.That(control.Calls, Is.Empty);
+        }
+
+        [Test]
+        public void GameControlCall_RunsWhenBothSettingsAreOn()
+        {
+            Assert.That((bool)Call(Handler(true, true), "control_thing")["isError"], Is.False);
+            Assert.That(control.Calls, Has.Count.EqualTo(1));
+            Assert.That((bool)Call(Handler(true, false), "write_thing")["isError"], Is.False, "write tools don't need game control");
+        }
+    }
+
     public class McpHandlerTests
     {
         private StubTool read;

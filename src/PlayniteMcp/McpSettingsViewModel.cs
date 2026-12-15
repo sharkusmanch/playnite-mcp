@@ -17,6 +17,7 @@ namespace PlayniteMcp
         private string token;
         private string readOnlyToken;
         private bool allowModifications;
+        private bool allowGameControl;
         private int maxChangesPerHour;
 
         public McpSettingsViewModel(PlayniteMcpPlugin plugin)
@@ -61,6 +62,12 @@ namespace PlayniteMcp
         {
             get => allowModifications;
             set => SetValue(ref allowModifications, value);
+        }
+
+        public bool AllowGameControl
+        {
+            get => allowGameControl;
+            set => SetValue(ref allowGameControl, value);
         }
 
         public int MaxChangesPerHour
@@ -130,6 +137,7 @@ namespace PlayniteMcp
             settings.Token = Token;
             settings.ReadOnlyToken = ReadOnlyToken;
             settings.AllowModifications = AllowModifications;
+            settings.AllowGameControl = AllowGameControl;
             settings.MaxChangesPerHour = MaxChangesPerHour;
             plugin.ApplySettings(settings);
         }
@@ -171,6 +179,7 @@ namespace PlayniteMcp
             Token = settings.Token;
             ReadOnlyToken = settings.ReadOnlyToken;
             AllowModifications = settings.AllowModifications;
+            AllowGameControl = settings.AllowGameControl;
             MaxChangesPerHour = settings.MaxChangesPerHour;
         }
 

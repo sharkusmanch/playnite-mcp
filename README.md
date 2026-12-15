@@ -21,14 +21,14 @@ Ask things like:
 - **Live access:** the assistant queries Playnite's database directly, so answers always reflect your current library.
 - **Built for large libraries:** search supports filters, sorting and paging and returns compact rows, so thousands of games don't flood the assistant's context.
 - **Local and authenticated:** the server listens on `127.0.0.1` only and requires an access token. A separate read-only token gives clients the read tools and nothing else.
-- **Read-only by default:** write tools exist but refuse to run until you enable *Allow modifications*. While writes are off, the assistant tells you how to turn them on instead of claiming it can't do it.
+- **Read-only by default:** write tools exist but refuse to run until you enable *Allow modifications*. While writes are off, the assistant tells you how to turn them on instead of claiming it can't do it. Installing, uninstalling and starting games needs a second setting, *Allow game control*.
 
 ## Similar projects
 
 - **[Playnite Bridge](https://github.com/rollacode/playnite-bridge)** is a much broader plugin: a REST API with 50+ endpoints (including launching, installing and deleting games, and running arbitrary C# inside Playnite), library sync across PCs, artwork sync and Xbox-button integration for handhelds. AI assistants use it through a pasted "skill" text or a generated config. Choose it if you want automation and multi-PC sync.
 - **[nonnname/playnite-mcp](https://github.com/nonnname/playnite-mcp)** is another native MCP server, with list, search, details and game launching, and no authentication or write tools.
 
-This extension stays deliberately narrow: a native MCP server for asking about and organizing your library, with token authentication, writes off by default, no code execution and no game launching, plus a health check that tells you when a library integration has stopped importing.
+This extension stays deliberately narrow: a native MCP server for asking about and organizing your library, with token authentication, writes off by default, no code execution, and installing, uninstalling and starting games behind a separate setting that is off by default, plus a health check that tells you when a library integration has stopped importing.
 
 ## Installation
 
@@ -102,6 +102,7 @@ Add an MCP server of type *Streamable HTTP* with the URL `http://127.0.0.1:39821
 | `get_recently_played` | Games by last played date, optionally within the last N days. |
 | `get_most_played` | Games by playtime. |
 | `get_library_health` | Problems Playnite only reports quietly: library integrations whose latest import failed (for example an expired Steam login), add-ons with updates available, current notifications, and when each source last recorded play. The server asks assistants to run it once per conversation and mention problems only when there are any. |
+| `get_install_status` | For up to 25 games: Playnite's install state (installed, installing, uninstalling, running, folder), and for Steam games what the Steam client says: state flags, bytes downloaded of the total, library, and the latest line about the game in Steam's content log. See *Game control*. |
 
 ### Write (require *Allow modifications*)
 
@@ -124,6 +125,29 @@ Each call reports which games were updated, unchanged, failed to save or not fou
 | `update_game_metadata` | Change name, sort name, description, release date, community and critic score, links, developers, publishers, genres, categories, features, series, platforms, age ratings and regions. Only the fields given change; list fields replace the whole list and missing values are created. Name, sort name, description and links are set one game per call. New links must be web or store links (http, https, steam, ...), because Playnite opens links when clicked; other links a game already has are kept. The journal's `before` value is in the same shape as the arguments, so passing it back undoes the change. |
 | `set_game_image` | Set or remove the cover, background or icon of one game, from an http(s) URL or a full local path (PNG, JPEG, GIF, BMP, WebP or ICO, up to 20 MB). Addresses of this PC (loopback and its own LAN, VPN and tailnet addresses), link-local and unique-local addresses are refused, also after redirects; network (UNC) paths are refused. |
 | `save_filter_preset` | Create a filter preset or change one: each filter key given replaces that condition, `null` removes it, the rest stay (or `replace_filter`). Also name, sorting, grouping and fullscreen quick selection. The previous version is journaled. | Refused if any is installed or running. Can add library games to Playnite's import exclusions so the next library update does not bring them back. |
+
+### Game control (require *Allow modifications* and *Allow game control*)
+
+*Allow game control* is a separate setting, off by default. These tools act on the PC rather than the library, so they need both settings and the full-access token. While either setting is off, the tools stay listed with a `[Disabled: ...]` note and refuse to run with a message that tells you where to turn them on. Each game counts as one change against the hourly limit and is journaled in `changes.jsonl`.
+
+| Tool | Description |
+|---|---|
+| `install_game` | Install up to 10 games. Refused for games that are installed or already installing. |
+| `uninstall_game` | Uninstall up to 5 games. **This deletes the game's files.** Launchers and cloud sync usually keep saves, but that is not guaranteed. Refused for running or launching games. |
+| `start_game` | Start an installed game, as if you clicked Play. Refused while another game is running or launching, unless `allow_while_running` is true. |
+
+**Steam games** (from Playnite's Steam library add-on) are installed and uninstalled through the running Steam client, without any dialog:
+
+- install: `steam.exe -ifrunning -silent +app_install <appid> <library index>`
+- uninstall: `steam.exe -silent -console +app_uninstall <appid>`
+
+These are console commands of the Steam client, not a documented or supported Valve API, and Valve could change them at any time. Steam has to be running. If it isn't, the tools say so; they never start Steam. `install_game` takes an optional `steam_library`, a path or drive letter from Steam's `libraryfolders.vdf`; by default it uses the library with the most free space and reports which one it chose. An uninstall leaves behind files the game created itself in its folder.
+
+Playnite's Steam add-on only watches installs it started itself. So for each Steam install or uninstall, the server watches Steam's `appmanifest_<appid>.acf` and `logs\content_log.txt` the way the add-on does: every 10 seconds for up to 6 hours for an install, and every 5 seconds for up to 5 minutes for an uninstall. When Steam is done, it updates the game in Playnite the way Playnite does when an add-on reports the result: *installing* or *uninstalling* is cleared, *installed* is set or cleared, and the install folder is set or emptied. While an install runs, the game shows as installing. A failed or canceled install only clears *installing*. Saving the settings or closing Playnite stops the watchers. Steam carries on, and Playnite's next library update picks up the result.
+
+**Untested:** a game that shows a EULA or another prompt before it installs may wait for someone at the PC.
+
+**Other launchers** (Epic, GOG, Xbox, emulators, ...) go through Playnite's own install, uninstall and play actions. The launcher, or Playnite itself (for example to ask which play action to use), may show a dialog on the PC that someone has to answer there. Results then say `needs_confirmation: true`. If Playnite is still waiting after a few seconds, the call returns `waiting_for_confirmation` and leaves the remaining games of that call alone.
 
 ## Privacy and security
 
