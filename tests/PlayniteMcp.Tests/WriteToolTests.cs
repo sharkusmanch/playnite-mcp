@@ -48,8 +48,8 @@ namespace PlayniteMcp.Tests
         {
             Assert.That(AllTools().Select(t => t.Name + ":" + string.Join(",", t.InputSchema["required"].Strings())), Is.EqualTo(new[]
             {
-                "set_completion_status:ids,status", "add_tags:ids,tags", "remove_tags:ids,tags",
-                "set_favorite:ids,favorite", "set_hidden:ids,hidden", "set_user_score:ids,score", "append_note:ids,text"
+                "set_completion_status:status", "add_tags:tags", "remove_tags:tags",
+                "set_favorite:favorite", "set_hidden:hidden", "set_user_score:score", "append_note:ids,text"
             }));
         }
 
@@ -58,7 +58,7 @@ namespace PlayniteMcp.Tests
         {
             foreach (var tool in AllTools())
             {
-                Fails(tool, "{}", "'ids' is required.");
+                Fails(tool, "{}", tool is AppendNoteTool ? "'ids' is required." : "Give 'ids' or 'filter' to choose the games.");
             }
         }
 

@@ -96,7 +96,7 @@ Add an MCP server of type *Streamable HTTP* with the URL `http://127.0.0.1:39821
 | Tool | Description |
 |---|---|
 | `get_library_stats` | Total, installed, hidden and favorite counts, total playtime, and counts by source, platform and completion status. |
-| `search_games` | Filter by name, source, platform, genre, tag, feature, completion status, developer, publisher, series, category, installed/favorite/hidden, playtime, last played, release year and user/critic/community score. Sort by name, playtime, last played, added, release date or score, with paging. Extra fields on request. |
+| `search_games` | Filter by name, source, platform, genre, tag, feature, completion status, developer, publisher, series, category, installed/favorite/hidden, playtime, last played, release year and user/critic/community score. Sort by name, playtime, last played, added, release date or score, with paging. Extra fields on request, or only the fields named in `fields` (`["name"]` to collect ids cheaply). |
 | `get_game` | Full details for up to 25 games: description as plain text, notes, developers, publishers, series, tags, features, release date, scores, links and install info. |
 | `list_values` | The values used in your library for a field (genres, tags, sources, ...) with game counts, so the assistant uses your exact names. |
 | `get_recently_played` | Games by last played date, optionally within the last N days. |
@@ -105,7 +105,9 @@ Add an MCP server of type *Streamable HTTP* with the URL `http://127.0.0.1:39821
 
 ### Write (require *Allow modifications*)
 
-Most write tools take up to 200 game ids (`set_game_image` one, `remove_games` ten) and report which games were updated, unchanged, failed to save or not found. A game that fails to save keeps its previous values.
+**Choosing games.** Most write tools take up to 200 game ids (`set_game_image` one, `remove_games` ten). Instead of ids, all others except `append_note` take a `filter` with the same filters as `search_games`, plus the `selection` that `search_games` returned for it: a fingerprint of exactly which games matched. If any game has joined or left the match since, nothing changes, so an agent only changes games it was shown. Filters with empty values, or that match every visible (or every hidden) game, are refused. At most 5,000 games per call, and the hourly limit still applies. Journal entries of one call share a `call` id. `update_game_metadata` also takes `updates`, a list of `{id, ...fields}` entries, to give each game its own values in one call.
+
+Each call reports which games were updated, unchanged, failed to save or not found. Lists of more than 50 games are cut to their first 20, with the full count; the change journal lists every game. A game that fails to save keeps its previous values.
 
 - **Change limit:** at most 500 game changes per rolling hour by default (*Most game changes per hour* in the settings; 0 means no limit). A call that could go over the limit is refused before anything changes.
 - **Change journal:** every change is appended to `changes.jsonl` in the extension's data folder (`%APPDATA%\Playnite\ExtensionsData\91541e68-421b-45d8-9e16-aa33d1ff269b`), with the tool, game, time and the old and new value, so changes can be undone by hand. Above 5 MB it moves to `changes.1.jsonl`.

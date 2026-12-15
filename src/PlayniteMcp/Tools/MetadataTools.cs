@@ -79,9 +79,10 @@ namespace PlayniteMcp.Tools
         public override string Name => "update_game_metadata";
 
         public override string Description =>
-            "Change metadata of games: give only the fields to change. List fields (developers, genres, ...) replace the " +
-            "game's whole list; [] clears it, and names that don't exist yet are created. name, sort_name, description and " +
-            "links can only be set for one game per call. The previous values are recorded in the change journal in the " +
+            "Change metadata of games: give only the fields to change. List fields (developers, genres, ...) take up to " +
+            $"{MaxValues} names of at most {MaxValueLength} characters and replace the game's whole list; [] clears it, and " +
+            "names that don't exist yet are created. name, sort_name, description and " +
+            "links can only be set for one game per call, unless given per game in 'updates'. The previous values are recorded in the change journal in the " +
             "same shape as these arguments. Use set_game_image for covers, backgrounds and icons, and add_tags/remove_tags for tags.";
 
         protected override IEnumerable<string> RequiredProperties => Enumerable.Empty<string>();
@@ -112,9 +113,17 @@ namespace PlayniteMcp.Tools
                     }
                 };
 
+                properties["updates"] = new JObject
+                {
+                    ["type"] = "array",
+                    ["items"] = new JObject { ["type"] = "object" },
+                    ["description"] = $"Instead of ids and fields: different values per game, up to {MaxIds} entries like " +
+                        "{\"id\": \"...\", \"release_date\": \"1998\", \"sort_name\": \"...\"}, with the same fields as above. " +
+                        "Any field can be set this way, also name, description and links."
+                };
                 foreach (var list in listFields)
                 {
-                    properties[list.Key] = StringArrayProp($"Replaces the game's {list.Key.Replace('_', ' ')}: up to {MaxValues} names of at most {MaxValueLength} characters.");
+                    properties[list.Key] = StringArrayProp("Names; replaces the list.");
                 }
 
                 return properties;
@@ -124,10 +133,41 @@ namespace PlayniteMcp.Tools
         private static JObject NullableProp(string type, string description) =>
             new JObject { ["type"] = new JArray(type, "null"), ["description"] = description };
 
+        /// <summary>The metadata fields this tool changes, in schema order.</summary>
+        private IEnumerable<string> FieldNames => Properties.Properties().Select(p => p.Name).Where(n => n != "updates");
+
+        protected override List<string> TargetIds(JObject args)
+        {
+            var updates = args["updates"];
+            if (updates == null || updates.Type == JTokenType.Null)
+            {
+                return base.TargetIds(args);
+            }
+
+            if ((args["ids"] != null && args["ids"].Type != JTokenType.Null) || (args["filter"] != null && args["filter"].Type != JTokenType.Null))
+            {
+                throw new McpToolException("Give 'updates' on its own: each entry names its game with 'id'.");
+            }
+
+            if (updates is JArray tooMany && tooMany.Count > MaxIds)
+            {
+                throw new McpToolException($"At most {MaxIds} entries in 'updates'.");
+            }
+
+            if (!(updates is JArray entries) || entries.Count == 0 ||
+                entries.Any(e => !(e is JObject o) || o["id"]?.Type != JTokenType.String))
+            {
+                throw new McpToolException("'updates' must be a non-empty array of objects, each with the game's 'id' and the fields to change.");
+            }
+
+            return entries.Select(e => (string)e["id"]).ToList();
+        }
+
         protected override JToken ValueOf(Game game)
         {
+            var keys = perGame != null && perGame.TryGetValue(game.Id, out var entry) ? entry.Item1 : requested;
             var value = new JObject();
-            foreach (var key in requested)
+            foreach (var key in keys)
             {
                 switch (key)
                 {
@@ -150,32 +190,92 @@ namespace PlayniteMcp.Tools
             return value;
         }
 
+        // Per-call state for 'updates': each game's fields and change.
+        private Dictionary<Guid, Tuple<List<string>, Func<Game, bool>>> perGame;
+
         protected override Func<Game, bool> Prepare(JObject args, LibraryIndex index)
         {
-            requested = Properties.Properties().Select(p => p.Name).Where(k => args.Property(k) != null).ToList();
+            perGame = null;
+            if (args["updates"] is JArray entries)
+            {
+                return PreparePerGame(args, entries);
+            }
+
+            requested = FieldNames.Where(k => args.Property(k) != null).ToList();
             if (requested.Count == 0)
             {
-                throw new McpToolException("Give at least one field to change: " + string.Join(", ", Properties.Properties().Select(p => p.Name)) + ".");
+                throw new McpToolException("Give at least one field to change: " + string.Join(", ", FieldNames) + ", or 'updates' for different values per game.");
             }
 
             var single = requested.Intersect(singleGameFields).ToList();
-            if (single.Count > 0 && (Args.StringList(args, "ids")?.Count ?? 0) > 1)
+            if (single.Count > 0 && (TargetsFilter || (Args.StringList(args, "ids")?.Count ?? 0) > 1))
             {
-                throw new McpToolException($"{string.Join(", ", single.Select(s => $"'{s}'"))} can only be set for one game per call.");
+                throw new McpToolException($"{string.Join(", ", single.Select(s => $"'{s}'"))} can only be set for one game per call; use 'updates' to set them for several games.");
             }
 
-            var changes = new List<Func<Game, bool>>();
-            foreach (var key in requested)
+            var change = Combine(requested.Select(key => Change(key, args)).ToList());
+            PlannedExtraChanges = PlannedCreations(new[] { args });
+            return change;
+        }
+
+        private Func<Game, bool> PreparePerGame(JObject args, JArray entries)
+        {
+            var stray = FieldNames.Where(k => args.Property(k) != null).ToList();
+            if (stray.Count > 0)
             {
-                changes.Add(Change(key, args));
+                throw new McpToolException($"With 'updates', put {string.Join(", ", stray.Select(s => $"'{s}'"))} inside each entry.");
             }
 
-            // Planned creations, per collection: developers and publishers share the companies.
-            PlannedExtraChanges = listFields
-                .Where(f => requested.Contains(f.Key))
-                .GroupBy(f => f.Collection)
-                .Sum(g => g.First().CountMissing(Api.Database, g.SelectMany(f => Args.StringList(args, f.Key) ?? new List<string>())));
+            if (entries.Count > MaxIds)
+            {
+                throw new McpToolException($"At most {MaxIds} entries in 'updates'.");
+            }
 
+            var fields = new HashSet<string>(FieldNames);
+            perGame = new Dictionary<Guid, Tuple<List<string>, Func<Game, bool>>>();
+            foreach (JObject entry in entries)
+            {
+                var id = (string)entry["id"];
+                var unknown = entry.Properties().Select(p => p.Name).Where(n => n != "id" && !fields.Contains(n)).ToList();
+                if (unknown.Count > 0)
+                {
+                    throw new McpToolException($"Unknown field(s) in the update for {id}: {string.Join(", ", unknown)}.");
+                }
+
+                var keys = FieldNames.Where(k => entry.Property(k) != null).ToList();
+                if (keys.Count == 0)
+                {
+                    throw new McpToolException($"The update for {id} has no fields to change.");
+                }
+
+                Func<Game, bool> change;
+                try
+                {
+                    change = Combine(keys.Select(key => Change(key, entry)).ToList());
+                }
+                catch (McpToolException e)
+                {
+                    throw new McpToolException($"In the update for {id}: {e.Message}");
+                }
+
+                // Unknown ids are reported as not found by the base class; duplicates would make the result ambiguous.
+                if (Guid.TryParse(id, out var guid) && !perGame.ContainsKey(guid))
+                {
+                    perGame[guid] = Tuple.Create(keys, change);
+                }
+                else if (Guid.TryParse(id, out _))
+                {
+                    throw new McpToolException($"The game {id} appears more than once in 'updates'.");
+                }
+            }
+
+            PlannedExtraChanges = PlannedCreations(entries.Cast<JObject>());
+            var games = perGame;
+            return game => games.TryGetValue(game.Id, out var entry) && entry.Item2(game);
+        }
+
+        private static Func<Game, bool> Combine(List<Func<Game, bool>> changes)
+        {
             return game =>
             {
                 var changed = false;
@@ -188,6 +288,15 @@ namespace PlayniteMcp.Tools
             };
         }
 
+        /// <summary>Values that don't exist yet, per collection: developers and publishers share the companies.</summary>
+        private int PlannedCreations(IEnumerable<JObject> sources)
+        {
+            var list = sources.ToList();
+            return listFields
+                .GroupBy(f => f.Collection)
+                .Sum(g => g.First().CountMissing(Api.Database,
+                    g.SelectMany(f => list.Where(s => s.Property(f.Key) != null).SelectMany(s => Args.StringList(s, f.Key) ?? new List<string>()))));
+        }
         private Func<Game, bool> Change(string key, JObject args)
         {
             switch (key)
@@ -725,6 +834,7 @@ namespace PlayniteMcp.Tools
                 backups[game.Id] = backup;
             }
 
+            var callId = Guid.NewGuid().ToString("N").Substring(0, 12);
             var removed = new JArray();
             var failed = new JArray();
             var journal = new List<JObject>();
@@ -770,6 +880,7 @@ namespace PlayniteMcp.Tools
                     {
                         ["time"] = DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture),
                         ["tool"] = Name,
+                        ["call"] = callId,
                         ["id"] = game.Id.ToString(),
                         ["name"] = game.Name,
                         ["removed"] = true,

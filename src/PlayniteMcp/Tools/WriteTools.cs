@@ -240,6 +240,9 @@ namespace PlayniteMcp.Tools
 
         public AppendNoteTool(IPlayniteAPI api, WriteGate gate = null) : base(api, gate) { }
 
+        // Appending is not idempotent: a retried call would add the text again to every game a filter matched.
+        protected override bool SupportsFilter => false;
+
         protected override JToken ValueOf(Game game) => (JToken)game.Notes ?? JValue.CreateNull();
 
         public override string Name => "append_note";

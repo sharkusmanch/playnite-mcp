@@ -38,10 +38,10 @@ namespace PlayniteMcp.Tests
         public void Schema_RequiresOnlyIdsAndListsEveryField()
         {
             var schema = new UpdateGameMetadataTool(playnite.Api).InputSchema;
-            Assert.That(schema["required"].Strings(), Is.EqualTo(new[] { "ids" }));
+            Assert.That(schema["required"].Strings(), Is.Empty);
             Assert.That(((JObject)schema["properties"]).Properties().Select(p => p.Name), Is.EquivalentTo(new[]
             {
-                "ids", "name", "sort_name", "description", "release_date", "community_score", "critic_score", "links",
+                "ids", "filter", "selection", "updates", "name", "sort_name", "description", "release_date", "community_score", "critic_score", "links",
                 "developers", "publishers", "genres", "categories", "features", "series", "platforms", "age_ratings", "regions"
             }));
         }
@@ -82,7 +82,7 @@ namespace PlayniteMcp.Tests
         [TestCase("'links':[]")]
         public void SingleGameFields_AreRefusedForSeveralGames(string field)
         {
-            Assert.That(Error(new UpdateGameMetadataTool(playnite.Api), Both(field)), Does.EndWith("can only be set for one game per call."));
+            Assert.That(Error(new UpdateGameMetadataTool(playnite.Api), Both(field)), Does.Contain("can only be set for one game per call"));
         }
 
         [Test]
