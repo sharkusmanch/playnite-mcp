@@ -7,6 +7,7 @@ using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
+using System.Threading.Tasks;
 using Microsoft.Win32;
 
 namespace PlayniteMcp.Tools
@@ -25,6 +26,12 @@ namespace PlayniteMcp.Tools
 
         bool IsRunning();
 
+        /// <summary>
+        /// Whether Steam says the app is running (HKCU\Software\Valve\Steam RunningAppID, or Apps\&lt;appid&gt; Running), which
+        /// also covers games started outside Playnite.
+        /// </summary>
+        bool IsAppRunning(long appId);
+
         /// <summary>Opens a file for reading while Steam may write it; null when it does not exist.</summary>
         Stream OpenRead(string path);
 
@@ -37,8 +44,8 @@ namespace PlayniteMcp.Tools
 
         DateTime UtcNow { get; }
 
-        /// <summary>Waits; false when the token was canceled first.</summary>
-        bool Wait(TimeSpan delay, CancellationToken token);
+        /// <summary>Waits without holding a thread; false when the token was canceled first.</summary>
+        Task<bool> Delay(TimeSpan delay, CancellationToken token);
     }
 
     /// <summary>The real PC.</summary>
@@ -99,6 +106,29 @@ namespace PlayniteMcp.Tools
             return processes.Length > 0;
         }
 
+        public bool IsAppRunning(long appId)
+        {
+            try
+            {
+                using (var key = Registry.CurrentUser.OpenSubKey(SteamKey))
+                {
+                    if (key?.GetValue("RunningAppID") is int running && running != 0 && running == appId)
+                    {
+                        return true;
+                    }
+
+                    using (var app = key?.OpenSubKey(@"Apps\" + appId.ToString(CultureInfo.InvariantCulture)))
+                    {
+                        return app?.GetValue("Running") is int flag && flag != 0;
+                    }
+                }
+            }
+            catch (Exception e) when (e is System.Security.SecurityException || e is UnauthorizedAccessException || e is IOException)
+            {
+                return false;
+            }
+        }
+
         public Stream OpenRead(string path)
         {
             try
@@ -140,7 +170,18 @@ namespace PlayniteMcp.Tools
 
         public DateTime UtcNow => DateTime.UtcNow;
 
-        public bool Wait(TimeSpan delay, CancellationToken token) => !token.WaitHandle.WaitOne(delay);
+        public async Task<bool> Delay(TimeSpan delay, CancellationToken token)
+        {
+            try
+            {
+                await Task.Delay(delay, token).ConfigureAwait(false);
+                return true;
+            }
+            catch (OperationCanceledException)
+            {
+                return false;
+            }
+        }
     }
 
     /// <summary>A node of Valve's KeyValues text format (libraryfolders.vdf, appmanifest_*.acf).</summary>
@@ -457,7 +498,9 @@ namespace PlayniteMcp.Tools
                 }
             }
 
-            if (libraries.All(l => !SamePath(l.Path, steamPath)))
+            // The index is the file's key, which +app_install takes; Steam's own folder is "0" when the file doesn't list it,
+            // unless "0" is taken, as there would then be no index to install into it with.
+            if (libraries.All(l => !SamePath(l.Path, steamPath)) && libraries.All(l => l.Index != "0"))
             {
                 libraries.Insert(0, new SteamLibraryFolder { Index = "0", Path = steamPath });
             }
@@ -477,12 +520,37 @@ namespace PlayniteMcp.Tools
         public static bool SamePath(string a, string b) =>
             string.Equals(Trim(a), Trim(b), StringComparison.OrdinalIgnoreCase);
 
-        private static string Trim(string path) => path?.Replace('/', '\\').TrimEnd('\\');
+        private static string Trim(string path)
+        {
+            if (path == null)
+            {
+                return null;
+            }
+
+            path = path.Trim().Replace('/', '\\');
+            try
+            {
+                path = Path.GetFullPath(path);
+            }
+            catch (Exception e) when (e is ArgumentException || e is NotSupportedException || e is PathTooLongException)
+            {
+            }
+
+            return path.TrimEnd('\\');
+        }
 
         /// <summary>The app's manifest in any library, preferring one with the installed flag; null when no library has one.</summary>
-        public AppManifest FindManifest(long appId, List<SteamLibraryFolder> libraries)
+        public AppManifest FindManifest(long appId, List<SteamLibraryFolder> libraries) => FindManifest(appId, libraries, out _);
+
+        /// <summary>
+        /// Like <see cref="FindManifest(long, List{SteamLibraryFolder})"/>; <paramref name="unreadable"/> is true when a manifest
+        /// exists but could not be read or parsed (Steam writes it in place and may hold it open), so a null result does not
+        /// mean the app has no manifest.
+        /// </summary>
+        public AppManifest FindManifest(long appId, List<SteamLibraryFolder> libraries, out bool unreadable)
         {
             AppManifest found = null;
+            unreadable = false;
             foreach (var library in libraries)
             {
                 var path = Path.Combine(library.Path, "steamapps", $"appmanifest_{appId.ToString(CultureInfo.InvariantCulture)}.acf");
@@ -491,8 +559,9 @@ namespace PlayniteMcp.Tools
                 {
                     text = ReadText(path);
                 }
-                catch (IOException)
+                catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
                 {
+                    unreadable = true;
                     continue;
                 }
 
@@ -509,6 +578,7 @@ namespace PlayniteMcp.Tools
                 catch (FormatException)
                 {
                     // Steam writes the file in place; a half-written one is read again on the next check.
+                    unreadable = true;
                     continue;
                 }
 
@@ -555,9 +625,13 @@ namespace PlayniteMcp.Tools
             }
         }
 
+        /// <summary>Where Steam moves content_log.txt when it starts a new one (at about 4 MB).</summary>
+        public string PreviousLogPath => Client.SteamPath == null ? null : Path.Combine(Client.SteamPath, "logs", "content_log.previous.txt");
+
         /// <summary>
         /// Whole lines of content_log.txt from <paramref name="offset"/> on (at most the last <see cref="LogTailBytes"/>), and
-        /// the offset to continue from. When the log was replaced by a shorter one, reading starts at its beginning.
+        /// the offset to continue from. When the log is shorter than the offset, Steam has moved it to
+        /// content_log.previous.txt: the rest of that file is read first, then the new log from its beginning.
         /// </summary>
         public List<string> ReadLog(ref long offset)
         {
@@ -568,12 +642,32 @@ namespace PlayniteMcp.Tools
                     return new List<string>();
                 }
 
-                var length = stream.Length;
-                if (length < offset)
+                var lines = new List<string>();
+                var next = offset;
+                if (stream.Length < next)
                 {
-                    offset = 0;
+                    using (var previous = PreviousLogPath == null ? null : Client.OpenRead(PreviousLogPath))
+                    {
+                        if (previous != null && previous.Length >= next)
+                        {
+                            var previousOffset = next;
+                            lines.AddRange(ReadWholeLines(previous, ref previousOffset));
+                        }
+                    }
+
+                    next = 0;
                 }
 
+                lines.AddRange(ReadWholeLines(stream, ref next));
+                offset = next;
+                return lines;
+            }
+        }
+
+        private static List<string> ReadWholeLines(Stream stream, ref long offset)
+        {
+            {
+                var length = stream.Length;
                 var start = offset;
                 var cut = length - start > LogTailBytes;
                 if (cut)

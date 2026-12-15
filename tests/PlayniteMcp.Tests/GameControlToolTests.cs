@@ -437,16 +437,45 @@ namespace PlayniteMcp.Tests
             Assert.That(thread, Is.SameAs(UiThread.Dispatcher.Thread));
             var row = result["games"].Single();
             Assert.That((string)row["status"], Is.EqualTo("requested"));
-            Assert.That((bool)row["needs_confirmation"], Is.True);
+            Assert.That((bool)row["needs_confirmation"], Is.False, "Playnite itself asks nothing; a launcher may");
+            Assert.That((string)row["message"], Does.Contain("may show"));
             Assert.That((bool)row["playnite_uninstalling"], Is.True);
             Assert.That((string)result["confirmation_note"], Does.Contain("may show its own dialog"));
             Assert.That(budget.Remaining, Is.EqualTo(99));
         }
 
         [Test]
+        public void SteamExitingBeforeTheCommand_DoesNotRunSteamExe()
+        {
+            var game = InstalledSteamGame();
+            // Running when the call is planned, gone by the check right before steam.exe would run.
+            steam.AfterRunningCheck = n => steam.Running = n < 1;
+
+            var row = Tool().Run(Ids(game))["games"].Single();
+
+            Assert.That(steam.RunningChecks, Is.EqualTo(2));
+            Assert.That(steam.Started, Is.Empty, "steam.exe would start Steam");
+            Assert.That((string)row["status"], Is.EqualTo("failed"));
+            Assert.That((string)row["error"], Does.StartWith("Steam is no longer running"));
+            Assert.That((game.IsUninstalling, game.IsInstalled), Is.EqualTo((false, true)));
+            Assert.That(watchers.Get(game.Id), Is.Null);
+            Assert.That(Journal(), Is.Empty);
+            Assert.That(budget.Remaining, Is.EqualTo(100));
+        }
+
+        [Test]
+        public void SteamGameRunningOutsidePlaynite_IsNotUninstalled()
+        {
+            var game = InstalledSteamGame();
+            steam.RunningApps.Add(AppId);
+            Assert.That(Error(() => Tool().Run(Ids(game))), Is.EqualTo("'Parkitect' is running. Nothing was uninstalled."));
+            Assert.That(steam.Started, Is.Empty);
+        }
+
+        [Test]
         public void Description_WarnsThatFilesAreDeleted()
         {
-            Assert.That(Tool().Description, Does.Contain("deleting their game files").And.Contain("Only when the user asked").And.Contain("not guaranteed"));
+            Assert.That(Tool().Description, Does.Contain("deleting their game files").And.Contain("not guaranteed"));
         }
     }
 
@@ -537,6 +566,64 @@ namespace PlayniteMcp.Tests
             }
 
             Assert.That(budget.Remaining, Is.EqualTo(99));
+        }
+
+        [Test]
+        public void RepeatCallsWhileADialogIsOpen_DoNotAskPlayniteAgain()
+        {
+            // Playnite sets IsLaunching only after the play-action dialog closes, and the dialog's message loop runs
+            // queued work, so the game's own flags cannot stop a second request.
+            var game = OtherGame("Two Actions", g => g.IsInstalled = true);
+            using (var chosen = new ManualResetEventSlim())
+            {
+                // A modal dialog: a nested message loop on the UI thread until someone answers.
+                playnite.Api.When(a => a.StartGame(game.Id)).Do(_ =>
+                {
+                    var frame = new System.Windows.Threading.DispatcherFrame();
+                    ThreadPool.QueueUserWorkItem(__ =>
+                    {
+                        chosen.Wait(10000);
+                        frame.Continue = false;
+                    });
+                    System.Windows.Threading.Dispatcher.PushFrame(frame);
+                });
+                Assert.That((string)Tool(TimeSpan.FromMilliseconds(300)).Run(Args(game))["status"], Is.EqualTo("waiting_for_confirmation"));
+
+                Assert.That(Error(() => Tool(TimeSpan.FromMilliseconds(300)).Run(Args(game))),
+                    Is.EqualTo(GameControlTool.PendingMessage(game.Id.ToString()) + " Nothing was started."));
+                Assert.That(Error(() => new UninstallGameTool(playnite.Api, gate, watchers).Run(Ids(game))),
+                    Is.EqualTo("'Two Actions' has a Playnite request still waiting (possibly a dialog on the PC). Nothing was uninstalled."));
+                playnite.Api.DidNotReceive().UninstallGame(Arg.Any<Guid>());
+
+                chosen.Set();
+
+                // The answer closes the dialog's loop a moment later; the request then finishes on the UI thread.
+                var deadline = DateTime.UtcNow.AddSeconds(10);
+                while (watchers.HasPendingPlayniteCall(game.Id) && DateTime.UtcNow < deadline)
+                {
+                    Thread.Sleep(10);
+                }
+
+                FlushUi();
+                playnite.Api.Received(1).StartGame(game.Id);
+                Assert.That(watchers.HasPendingPlayniteCall(game.Id), Is.False);
+
+                // Once answered, the game can be started again (the dialog now closes at once).
+                Assert.That((string)Tool().Run(Args(game))["status"], Is.EqualTo("start_requested"));
+                playnite.Api.Received(2).StartGame(game.Id);
+            }
+        }
+
+        [Test]
+        public void PendingRequests_AreClaimedOncePerGame()
+        {
+            // Two calls that both passed the check claim the game; only the first gets it.
+            var id = Guid.NewGuid();
+            Assert.That(watchers.TryBeginPlayniteCall(id), Is.True);
+            Assert.That(watchers.TryBeginPlayniteCall(id), Is.False);
+            Assert.That(watchers.TryBeginPlayniteCall(Guid.NewGuid()), Is.True);
+            watchers.EndPlayniteCall(id);
+            Assert.That(watchers.TryBeginPlayniteCall(id), Is.True);
         }
 
         [Test]
@@ -645,6 +732,7 @@ namespace PlayniteMcp.Tests
             steam.WriteManifest(steam.LibraryDir, AppId, "Parkitect", 1042, "Parkitect", bytesDownloaded: 0);
             Assert.That(watcher.Poll(), Is.False);
             steam.DeleteManifest(steam.LibraryDir, AppId);
+            Assert.That(watcher.Poll(), Is.False, "one check without the manifest may be a bad read");
             Assert.That(watcher.Poll(), Is.True);
             Assert.That(watcher.Outcome, Is.EqualTo(WatchOutcome.Canceled));
             Assert.That(game.IsInstalling, Is.False);
@@ -674,6 +762,7 @@ namespace PlayniteMcp.Tests
 
             steam.DeleteManifest(steam.LibraryDir, AppId);
             steam.Log("AppID 453090 state changed : Uninstalled,", "AppID 453090 finished uninstall (No Error)");
+            Assert.That(watcher.Poll(), Is.False, "one check without the manifest may be a bad read");
             Assert.That(watcher.Poll(), Is.True);
 
             // GamesEditor.Controllers_Uninstalled: IsUninstalling false, IsInstalled false, InstallDirectory empty.
@@ -732,6 +821,130 @@ namespace PlayniteMcp.Tests
             Assert.That((string)LastJournal()["error"], Is.EqualTo("The game is no longer in the library."));
         }
 
+        // ---- review fixes ----
+
+        private void TruncateManifest() =>
+            File.WriteAllText(steam.ManifestPath(steam.LibraryDir, AppId), "\"AppState\"\n{\n\t\"appid\"\t\t\"453090\"\n\t\"StateFl");
+
+        [Test]
+        public void Install_AManifestSteamIsWriting_IsNotACancel()
+        {
+            var game = StartInstall();
+            var watcher = watchers.Get(game.Id);
+            steam.WriteManifest(steam.LibraryDir, AppId, "Parkitect", 1042, "Parkitect", bytesDownloaded: 0);
+            Assert.That(watcher.Poll(), Is.False);
+
+            // Half-written, then held open with no sharing: neither says the manifest is gone.
+            TruncateManifest();
+            Assert.That(watcher.Poll(), Is.False);
+            Assert.That(watcher.Poll(), Is.False);
+            steam.WriteManifest(steam.LibraryDir, AppId, "Parkitect", 1042, "Parkitect", bytesDownloaded: 0);
+            using (steam.Lock(steam.ManifestPath(steam.LibraryDir, AppId)))
+            {
+                Assert.That(watcher.Poll(), Is.False);
+                Assert.That(watcher.Poll(), Is.False);
+            }
+
+            Assert.That((watcher.Outcome, game.IsInstalling), Is.EqualTo(((WatchOutcome?)null, true)));
+
+            // A missing manifest between two unreadable ones does not add up to two checks in a row.
+            steam.DeleteManifest(steam.LibraryDir, AppId);
+            Assert.That(watcher.Poll(), Is.False);
+            steam.WriteManifest(steam.LibraryDir, AppId, "Parkitect", 1042, "Parkitect", bytesDownloaded: 0);
+            Assert.That(watcher.Poll(), Is.False);
+            steam.DeleteManifest(steam.LibraryDir, AppId);
+            Assert.That(watcher.Poll(), Is.False);
+            Assert.That(watcher.Poll(), Is.True);
+            Assert.That(watcher.Outcome, Is.EqualTo(WatchOutcome.Canceled));
+        }
+
+        [Test]
+        public void Uninstall_AManifestSteamIsWriting_IsNotAnUninstall()
+        {
+            var game = StartUninstall();
+            var watcher = watchers.Get(game.Id);
+
+            TruncateManifest();
+            for (var i = 0; i < 3; i++)
+            {
+                Assert.That(watcher.Poll(), Is.False);
+            }
+
+            steam.WriteManifest(steam.LibraryDir, AppId, "Parkitect", 4, "Parkitect");
+            using (steam.Lock(steam.ManifestPath(steam.LibraryDir, AppId)))
+            {
+                for (var i = 0; i < 3; i++)
+                {
+                    Assert.That(watcher.Poll(), Is.False);
+                }
+            }
+
+            Assert.That((game.IsUninstalling, game.IsInstalled, watcher.Outcome), Is.EqualTo((true, true, (WatchOutcome?)null)));
+            Assert.That(game.InstallDirectory, Is.Not.Empty);
+        }
+
+        [Test]
+        public void Install_AFailureSteamLogsWhileStarting_IsSeen()
+        {
+            steam.Log("AppID 1 update started");
+            steam.OnStart = _ => steam.Log("Failed installing AppID 453090 (Disk write failure)");
+            var game = StartInstall();
+            var watcher = watchers.Get(game.Id);
+
+            Assert.That(watcher.Poll(), Is.True);
+            Assert.That(watcher.Outcome, Is.EqualTo(WatchOutcome.Failed));
+            Assert.That(game.IsInstalling, Is.False);
+        }
+
+        [Test]
+        public void Install_AFailureLoggedJustBeforeSteamStartsANewLog_IsSeen()
+        {
+            steam.Log(Enumerable.Range(0, 50).Select(i => $"AppID 1 line {i}").ToArray());
+            var game = StartInstall();
+            var watcher = watchers.Get(game.Id);
+
+            steam.Log("Failed installing AppID 453090 (No connection)");
+            File.Move(steam.LogPath, steam.PreviousLogPath);
+            File.WriteAllText(steam.LogPath, "[2026-12-15 12:00:00] new log\r\n");
+
+            Assert.That(watcher.Poll(), Is.True);
+            Assert.That(watcher.Outcome, Is.EqualTo(WatchOutcome.Failed));
+        }
+
+        [TestCase(null)]
+        [TestCase("music")]
+        public void Install_WithoutAGameFolder_IsNotMarkedInstalled(string folder)
+        {
+            var game = StartInstall();
+            var watcher = watchers.Get(game.Id);
+            if (folder != null)
+            {
+                Directory.CreateDirectory(Path.Combine(steam.LibraryDir, "steamapps", folder, "Parkitect"));
+            }
+
+            steam.WriteManifest(steam.LibraryDir, AppId, "Parkitect", 4, "Parkitect");
+            Assert.That(watcher.Poll(), Is.True);
+
+            // Like the Steam add-on, which leaves such installs out of the library.
+            Assert.That((game.IsInstalling, game.IsInstalled, game.InstallDirectory ?? ""), Is.EqualTo((false, false, "")));
+            Assert.That((string)LastJournal()["event"], Is.EqualTo("installed_without_folder"));
+        }
+
+        [Test]
+        public void RealClientDelay_HoldsNoThreadAndStopsWhenCanceled()
+        {
+            using (var cancel = new CancellationTokenSource())
+            {
+                var delay = new SteamClient().Delay(TimeSpan.FromMinutes(5), cancel.Token);
+                Assert.That(delay.IsCompleted, Is.False);
+                cancel.Cancel();
+                Assert.That(delay.Wait(5000), Is.True);
+                Assert.That(delay.Result, Is.False);
+            }
+
+            Assert.That(new SteamClient().Delay(TimeSpan.FromMilliseconds(1), CancellationToken.None).Result, Is.True);
+        }
+
         [Test]
         public void Loop_PollsEveryTenSecondsUntilInstalled()
         {
@@ -743,6 +956,7 @@ namespace PlayniteMcp.Tests
                 intervals.Add(steam.UtcNow);
                 if (n == 3)
                 {
+                    steam.MakeGameFolder(steam.LibraryDir, "Parkitect");
                     steam.WriteManifest(steam.LibraryDir, AppId, "Parkitect", 4, "Parkitect");
                 }
             };
@@ -794,6 +1008,44 @@ namespace PlayniteMcp.Tests
             // A library whose folder is gone (an unplugged drive) is left out, like the Steam add-on does.
             steam.WriteLibraryFolders(steam.SteamDir, Path.Combine(steam.Root, "Unplugged"), steam.LibraryDir);
             Assert.That(local.Libraries().Select(l => l.Index), Is.EqualTo(new[] { "0", "2" }));
+        }
+
+        [Test]
+        public void LibraryFolders_UseTheFilesKeys_AndNeverAddASecondZero()
+        {
+            var local = new SteamLocal(steam);
+
+            // Steam's own folder written differently (case, slashes, trailing separator) is the same library.
+            steam.WriteLibraryFolders(steam.SteamDir.ToUpperInvariant().Replace('\\', '/') + "/", steam.LibraryDir);
+            Assert.That(local.Libraries().Select(l => l.Index), Is.EqualTo(new[] { "0", "1" }));
+
+            // Keys with a gap after a library was removed: the key, not the position, is what +app_install takes.
+            var text = File.ReadAllText(Path.Combine(steam.SteamDir, "steamapps", "libraryfolders.vdf")).Replace("\t\"1\"\n", "\t\"3\"\n");
+            File.WriteAllText(Path.Combine(steam.SteamDir, "steamapps", "libraryfolders.vdf"), text);
+            var libraries = local.Libraries();
+            Assert.That(libraries.Select(l => l.Index), Is.EqualTo(new[] { "0", "3" }));
+            Assert.That(SteamLocal.SamePath(libraries[1].Path, steam.LibraryDir), Is.True);
+
+            // "0" taken by another folder: Steam's own folder is not added with a duplicate key.
+            steam.WriteLibraryFolders(steam.LibraryDir);
+            Assert.That(local.Libraries().Select(l => (l.Index, l.Path)), Is.EqualTo(new[] { ("0", steam.LibraryDir) }));
+        }
+
+        [Test]
+        public void ContentLog_AfterSteamStartsANewLog_ReadsTheRestOfThePreviousOneFirst()
+        {
+            var local = new SteamLocal(steam);
+            File.WriteAllText(steam.LogPath, "[2026-12-15 11:00:00] old 1\r\n");
+            long offset = 0;
+            Assert.That(local.ReadLog(ref offset), Is.EqualTo(new[] { "[2026-12-15 11:00:00] old 1" }));
+
+            File.AppendAllText(steam.LogPath, "[2026-12-15 11:00:01] old 2\r\n");
+            File.Move(steam.LogPath, steam.PreviousLogPath);
+            File.WriteAllText(steam.LogPath, "[2026-12-15 11:00:02] new\r\n");
+
+            Assert.That(local.ReadLog(ref offset), Is.EqualTo(new[] { "[2026-12-15 11:00:01] old 2", "[2026-12-15 11:00:02] new" }));
+            Assert.That(offset, Is.EqualTo(new FileInfo(steam.LogPath).Length));
+            Assert.That(local.ReadLog(ref offset), Is.Empty);
         }
 
         [Test]

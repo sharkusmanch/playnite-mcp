@@ -20,7 +20,8 @@ namespace PlayniteMcp.Tools
     /// Playnite's Steam add-on only watches the installs it started itself, so without this Playnite would not notice until
     /// its next library update. Each watcher polls like the add-on's own (SteamGameController.cs) and, when Steam is done,
     /// updates the game on Playnite's UI thread the way Playnite does when a game controller reports it (GamesEditor.cs).
-    /// One instance per server run: stopping the server stops every watcher.
+    /// One instance for the plugin's lifetime: restarting the server (saving settings) keeps watching and only hands over
+    /// the new gate; closing Playnite stops every watcher.
     /// </summary>
     public class SteamWatchers
     {
@@ -33,18 +34,55 @@ namespace PlayniteMcp.Tools
 
         private readonly object sync = new object();
         private readonly Dictionary<Guid, SteamWatcher> active = new Dictionary<Guid, SteamWatcher>();
+        private readonly HashSet<Guid> pendingPlayniteCalls = new HashSet<Guid>();
         private bool stopped;
+        private volatile WriteGate gate;
 
         public SteamWatchers(IPlayniteAPI api, SteamLocal steam, WriteGate gate)
         {
             Api = api;
             Steam = steam;
-            Gate = gate ?? WriteGate.Unrestricted();
+            Gate = gate;
         }
 
         internal IPlayniteAPI Api { get; }
         internal SteamLocal Steam { get; }
-        internal WriteGate Gate { get; }
+
+        /// <summary>The current server's gate; finished watchers journal through it. Replaced when the server restarts.</summary>
+        public WriteGate Gate
+        {
+            get => gate;
+            set => gate = value ?? WriteGate.Unrestricted();
+        }
+
+        /// <summary>
+        /// Marks a game as having a Playnite install, uninstall or start request queued or running on the UI thread. Playnite
+        /// only sets IsInstalling/IsUninstalling/IsLaunching after its dialogs close, and a dialog's message loop still runs
+        /// queued work, so without this a repeated call would ask Playnite again. False when one is already pending.
+        /// </summary>
+        public bool TryBeginPlayniteCall(Guid gameId)
+        {
+            lock (sync)
+            {
+                return pendingPlayniteCalls.Add(gameId);
+            }
+        }
+
+        public void EndPlayniteCall(Guid gameId)
+        {
+            lock (sync)
+            {
+                pendingPlayniteCalls.Remove(gameId);
+            }
+        }
+
+        public bool HasPendingPlayniteCall(Guid gameId)
+        {
+            lock (sync)
+            {
+                return pendingPlayniteCalls.Contains(gameId);
+            }
+        }
 
         /// <summary>False to create watchers without running their loop, so tests can call <see cref="SteamWatcher.Poll"/>.</summary>
         public bool RunLoops { get; set; } = true;
@@ -68,8 +106,11 @@ namespace PlayniteMcp.Tools
             }
         }
 
-        /// <summary>Starts watching a game; null when the server is stopping. Call on Playnite's UI thread.</summary>
-        public SteamWatcher Watch(Guid gameId, string name, long appId, WatchKind kind, string tool, string callId)
+        /// <summary>
+        /// Starts watching a game; null when Playnite is closing. Call on Playnite's UI thread. <paramref name="logOffset"/> is
+        /// content_log.txt's length from before steam.exe was run, so lines Steam writes right away are not missed.
+        /// </summary>
+        public SteamWatcher Watch(Guid gameId, string name, long appId, WatchKind kind, string tool, string callId, long? logOffset = null)
         {
             SteamWatcher watcher;
             lock (sync)
@@ -79,7 +120,7 @@ namespace PlayniteMcp.Tools
                     return null;
                 }
 
-                watcher = new SteamWatcher(this, gameId, name, appId, kind, tool, callId);
+                watcher = new SteamWatcher(this, gameId, name, appId, kind, tool, callId, logOffset);
                 active[gameId] = watcher;
             }
 
@@ -104,7 +145,8 @@ namespace PlayniteMcp.Tools
 
         /// <summary>
         /// Stops every watcher and clears the installing/uninstalling flag they set, as Playnite does for its own controllers
-        /// when it shuts down. Steam keeps going; Playnite's next library update picks up the result.
+        /// when it shuts down. Steam keeps going; Playnite's next library update picks up the result. Only for Playnite
+        /// closing: a server restart keeps the watchers.
         /// </summary>
         public void StopAll()
         {
@@ -127,7 +169,7 @@ namespace PlayniteMcp.Tools
                 {
                     foreach (var watcher in watchers)
                     {
-                        watcher.Complete(WatchOutcome.Stopped, null, "The Playnite MCP server stopped watching; Steam continues on its own.");
+                        watcher.Complete(WatchOutcome.Stopped, null, "Playnite closed while watching; Steam continues on its own.");
                     }
                 });
             }
@@ -187,10 +229,16 @@ namespace PlayniteMcp.Tools
         private long logOffset;
         private bool manifestSeen;
 
+        /// <summary>Checks in a row that found no manifest (or, uninstalling, no installed one); one alone may be a bad read.</summary>
+        private int goneChecks;
+
+        /// <summary>How many checks in a row must find the manifest gone before the watcher believes it.</summary>
+        public const int GoneChecksNeeded = 2;
+
         // Only read and written on Playnite's UI thread.
         private bool completed;
 
-        internal SteamWatcher(SteamWatchers owner, Guid gameId, string name, long appId, WatchKind kind, string tool, string callId)
+        internal SteamWatcher(SteamWatchers owner, Guid gameId, string name, long appId, WatchKind kind, string tool, string callId, long? logOffset = null)
         {
             this.owner = owner;
             GameId = gameId;
@@ -200,13 +248,19 @@ namespace PlayniteMcp.Tools
             Tool = tool;
             CallId = callId;
             Started = owner.Steam.Client.UtcNow;
+            if (logOffset != null)
+            {
+                this.logOffset = logOffset.Value;
+                return;
+            }
+
             try
             {
-                logOffset = owner.Steam.LogLength();
+                this.logOffset = owner.Steam.LogLength();
             }
             catch (Exception e) when (e is System.IO.IOException || e is UnauthorizedAccessException)
             {
-                logOffset = 0;
+                this.logOffset = 0;
             }
         }
 
@@ -227,41 +281,86 @@ namespace PlayniteMcp.Tools
 
         public TimeSpan Timeout => Kind == WatchKind.Install ? SteamWatchers.InstallTimeout : SteamWatchers.UninstallTimeout;
 
-        internal void Run()
-        {
-            var token = cancel.Token;
-            Task.Run(() =>
-            {
-                try
-                {
-                    while (!token.IsCancellationRequested)
-                    {
-                        if (Poll())
-                        {
-                            return;
-                        }
+        /// <summary>Polls on a timer-driven async loop, so no thread is held while waiting (an install can take hours).</summary>
+        internal void Run() => Task.Run(Loop);
 
-                        if (!owner.Steam.Client.Wait(Interval, token))
-                        {
-                            return;
-                        }
+        private async Task Loop()
+        {
+            CancellationToken token;
+            try
+            {
+                token = cancel.Token;
+            }
+            catch (ObjectDisposedException)
+            {
+                return;
+            }
+
+            try
+            {
+                while (!token.IsCancellationRequested)
+                {
+                    if (Poll())
+                    {
+                        return;
+                    }
+
+                    if (!await owner.Steam.Client.Delay(Interval, token).ConfigureAwait(false))
+                    {
+                        return;
                     }
                 }
-                catch (Exception e)
+            }
+            catch (Exception e)
+            {
+                logger.Error(e, $"Playnite MCP: watching the Steam {Kind.ToString().ToLowerInvariant()} of app {AppId} failed.");
+                owner.Remove(this);
+                owner.OnUiThread(() => Complete(WatchOutcome.Failed, null, "Watching Steam failed: " + e.Message));
+            }
+            finally
+            {
+                lock (cancel)
                 {
-                    logger.Error(e, $"Playnite MCP: watching the Steam {Kind.ToString().ToLowerInvariant()} of app {AppId} failed.");
-                    owner.Remove(this);
-                    owner.OnUiThread(() => Complete(WatchOutcome.Failed, null, "Watching Steam failed: " + e.Message));
+                    disposed = true;
+                    cancel.Dispose();
                 }
-            }, token);
+            }
         }
 
-        internal void Cancel() => cancel.Cancel();
+        private bool disposed;
+
+        internal void Cancel()
+        {
+            lock (cancel)
+            {
+                if (!disposed)
+                {
+                    cancel.Cancel();
+                }
+                else
+                {
+                    canceledAfterLoop = true;
+                }
+            }
+        }
+
+        private bool canceledAfterLoop;
+
+        private bool IsCanceled
+        {
+            get
+            {
+                lock (cancel)
+                {
+                    return canceledAfterLoop || (!disposed && cancel.IsCancellationRequested);
+                }
+            }
+        }
 
         /// <summary>Checks Steam's files once; true when the watcher has finished (Playnite's game is then updated).</summary>
         public bool Poll()
         {
-            if (cancel.IsCancellationRequested)
+            if (IsCanceled)
             {
                 return true;
             }
@@ -269,26 +368,36 @@ namespace PlayniteMcp.Tools
             var steam = owner.Steam;
             AppManifest manifest = null;
             var lines = new List<string>();
-            var readable = true;
+
+            // Whether the manifest's presence and content are known: a manifest Steam is writing or holds open is neither
+            // absent nor final, so that check is skipped and the next one decides.
+            var manifestKnown = false;
             try
             {
-                manifest = steam.FindManifest(AppId, steam.Libraries());
-                lines = steam.ReadLog(ref logOffset);
+                manifest = steam.FindManifest(AppId, steam.Libraries(), out var unreadable);
+                manifestKnown = !unreadable;
             }
             catch (Exception e) when (e is System.IO.IOException || e is UnauthorizedAccessException || e is FormatException)
             {
-                // Steam may be writing the file; read it again next time.
-                logger.Debug($"Playnite MCP: could not read Steam's files for app {AppId}: {e.Message}");
-                readable = false;
+                logger.Debug($"Playnite MCP: could not read Steam's libraries for app {AppId}: {e.Message}");
+            }
+
+            try
+            {
+                lines = steam.ReadLog(ref logOffset);
+            }
+            catch (Exception e) when (e is System.IO.IOException || e is UnauthorizedAccessException)
+            {
+                // Steam may be writing the file; the offset is unchanged, so these lines are read next time.
+                logger.Debug($"Playnite MCP: could not read Steam's content log for app {AppId}: {e.Message}");
             }
 
             WatchOutcome? outcome = null;
             string detail = null;
-            if (readable && Kind == WatchKind.Install)
+            if (Kind == WatchKind.Install)
             {
-                manifestSeen |= manifest != null;
                 var failure = SteamLocal.InstallFailure(lines, AppId);
-                if (manifest != null && manifest.IsFullyInstalled)
+                if (manifestKnown && manifest != null && manifest.IsFullyInstalled)
                 {
                     outcome = WatchOutcome.Installed;
                 }
@@ -297,16 +406,25 @@ namespace PlayniteMcp.Tools
                     outcome = failure.IndexOf("Failed installing", StringComparison.Ordinal) >= 0 ? WatchOutcome.Failed : WatchOutcome.Canceled;
                     detail = failure;
                 }
-                else if (manifest == null && manifestSeen)
+                else if (manifestKnown)
                 {
-                    outcome = WatchOutcome.Canceled;
-                    detail = "Steam removed the app's manifest: the install was canceled.";
+                    manifestSeen |= manifest != null;
+                    goneChecks = manifest == null && manifestSeen ? goneChecks + 1 : 0;
+                    if (goneChecks >= GoneChecksNeeded)
+                    {
+                        outcome = WatchOutcome.Canceled;
+                        detail = "Steam removed the app's manifest: the install was canceled.";
+                    }
                 }
             }
-            else if (readable && (manifest == null || !manifest.HasInstalledFlag))
+            else if (manifestKnown)
             {
                 // The Steam add-on's rule: a game is installed while a manifest has the FullyInstalled flag.
-                outcome = WatchOutcome.Uninstalled;
+                goneChecks = manifest == null || !manifest.HasInstalledFlag ? goneChecks + 1 : 0;
+                if (goneChecks >= GoneChecksNeeded)
+                {
+                    outcome = WatchOutcome.Uninstalled;
+                }
             }
 
             if (outcome == null && steam.Client.UtcNow - Started >= Timeout)
@@ -367,7 +485,16 @@ namespace PlayniteMcp.Tools
                 {
                     // GamesEditor.Controllers_Installed / Controllers_InstallationCancelled.
                     game.IsInstalling = false;
-                    if (outcome == WatchOutcome.Installed)
+                    if (outcome == WatchOutcome.Installed && !HasGameFolder(installDirectory))
+                    {
+                        // The Steam add-on leaves out installs without a folder and soundtracks (SteamLocalService
+                        // GetInstalledGamesFromFolder), so marking it installed would be undone at the next library update.
+                        entry["event"] = "installed_without_folder";
+                        entry["detail"] = string.IsNullOrEmpty(installDirectory)
+                            ? "Steam reports the app installed, but its folder was not found; Playnite's next Steam library update decides."
+                            : $"Steam installed it under steamapps\\music ({installDirectory}), which the Steam add-on does not treat as a game.";
+                    }
+                    else if (outcome == WatchOutcome.Installed)
                     {
                         game.IsInstalled = true;
                         game.InstallDirectory = installDirectory ?? string.Empty;
@@ -404,6 +531,9 @@ namespace PlayniteMcp.Tools
                 logger.Info($"Playnite MCP: Steam {Kind.ToString().ToLowerInvariant()} of {Name} ({AppId}): {outcome}.");
             }
         }
+
+        private static bool HasGameFolder(string directory) =>
+            !string.IsNullOrEmpty(directory) && directory.IndexOf(@"steamapps\music", StringComparison.OrdinalIgnoreCase) < 0;
 
         public JObject Describe()
         {

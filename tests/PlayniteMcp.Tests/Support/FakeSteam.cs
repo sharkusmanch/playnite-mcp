@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Text;
 using System.Threading;
+using System.Threading.Tasks;
 using PlayniteMcp.Tools;
 
 namespace PlayniteMcp.Tests
@@ -55,8 +56,23 @@ namespace PlayniteMcp.Tests
         public bool IsRunning()
         {
             RunningChecks++;
-            return Running;
+            var running = Running;
+            AfterRunningCheck?.Invoke(RunningChecks);
+            return running;
         }
+
+        /// <summary>Called after each IsRunning check with the number of checks so far, e.g. to make Steam exit.</summary>
+        public Action<int> AfterRunningCheck { get; set; }
+
+        /// <summary>Apps Steam's registry says are running (RunningAppID / Apps\&lt;id&gt;\Running).</summary>
+        public HashSet<long> RunningApps { get; } = new HashSet<long>();
+
+        public bool IsAppRunning(long appId) => RunningApps.Contains(appId);
+
+        public string PreviousLogPath => Path.Combine(SteamDir, "logs", "content_log.previous.txt");
+
+        /// <summary>Holds a file open with no sharing, as Steam may while writing it; dispose to release.</summary>
+        public IDisposable Lock(string path) => new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
 
         public Stream OpenRead(string path)
         {
@@ -87,7 +103,12 @@ namespace PlayniteMcp.Tests
             {
                 Started.Add(new[] { fileName, arguments });
             }
+
+            OnStart?.Invoke(arguments);
         }
+
+        /// <summary>Runs when steam.exe is "started", e.g. to write what Steam logs right away.</summary>
+        public Action<string> OnStart { get; set; }
 
         public DateTime UtcNow
         {
@@ -95,7 +116,7 @@ namespace PlayniteMcp.Tests
             set { lock (sync) { now = value; } }
         }
 
-        public bool Wait(TimeSpan delay, CancellationToken token)
+        public async Task<bool> Delay(TimeSpan delay, CancellationToken token)
         {
             if (token.IsCancellationRequested)
             {
@@ -104,7 +125,15 @@ namespace PlayniteMcp.Tests
 
             BeforeWait?.Invoke(++Waits);
             UtcNow += delay;
-            Thread.Sleep(1);
+            try
+            {
+                await Task.Delay(1, token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                return false;
+            }
+
             return !token.IsCancellationRequested;
         }
 

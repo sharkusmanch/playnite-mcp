@@ -172,22 +172,32 @@ namespace PlayniteMcp.Tests
         }
 
         [Test]
-        public void Restart_StopsTheSteamWatchers()
+        public void SavingSettings_KeepsTheSteamWatchers_ClosingPlayniteStopsThem()
         {
             var field = typeof(PlayniteMcpPlugin).GetField("steamWatchers", BindingFlags.Instance | BindingFlags.NonPublic);
             Load(writes: true, gameControl: true);
             plugin.OnApplicationStarted(null);
-            var before = (PlayniteMcp.Tools.SteamWatchers)field.GetValue(plugin);
-            Assert.That(before, Is.Not.Null);
+            var watchers = (PlayniteMcp.Tools.SteamWatchers)field.GetValue(plugin);
+            Assert.That(watchers, Is.Not.Null);
 
+            // No loop and a given log offset: the watcher never reads the real Steam folder.
+            watchers.RunLoops = false;
+            var gameId = Guid.NewGuid();
+            var watcher = watchers.Watch(gameId, "G", 1, PlayniteMcp.Tools.WatchKind.Install, "install_game", "c", logOffset: 0);
+            Assert.That(watcher, Is.Not.Null);
+            var oldGate = watchers.Gate;
+
+            // A settings save restarts the server: an install in progress is still watched, with the new server's gate.
             ViewModel().EndEdit();
-
-            // A stopped registry refuses new watchers before it touches Steam.
-            Assert.That(before.Watch(Guid.NewGuid(), "G", 1, PlayniteMcp.Tools.WatchKind.Install, "install_game", "c"), Is.Null);
-            Assert.That(field.GetValue(plugin), Is.Not.Null.And.Not.SameAs(before));
+            Assert.That(field.GetValue(plugin), Is.SameAs(watchers));
+            Assert.That(watchers.Get(gameId), Is.SameAs(watcher));
+            Assert.That(watcher.Outcome, Is.Null);
+            Assert.That(watchers.Gate, Is.Not.SameAs(oldGate).And.Not.Null);
 
             plugin.OnApplicationStopped(null);
             Assert.That(field.GetValue(plugin), Is.Null);
+            Assert.That(watchers.Get(gameId), Is.Null);
+            Assert.That(watchers.Watch(Guid.NewGuid(), "G", 1, PlayniteMcp.Tools.WatchKind.Install, "install_game", "c", logOffset: 0), Is.Null);
             plugin = null;
         }
 

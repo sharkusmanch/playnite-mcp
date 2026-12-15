@@ -82,6 +82,22 @@ namespace PlayniteMcp.Tools
 
         protected static string Quote(string name) => $"'{name}'";
 
+        public static string PendingMessage(string name) =>
+            $"A Playnite request for {Quote(name)} is still waiting (possibly a dialog on the PC); try again once it has been answered.";
+
+        /// <summary>content_log.txt's length before steam.exe runs, so the watcher sees every line Steam writes about it.</summary>
+        protected long? LogOffsetBeforeStart()
+        {
+            try
+            {
+                return Steam.LogLength();
+            }
+            catch (Exception e) when (e is System.IO.IOException || e is UnauthorizedAccessException)
+            {
+                return null;
+            }
+        }
+
         protected JObject JournalEntry(string callId, Game game) => new JObject
         {
             ["time"] = DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture),
@@ -189,34 +205,59 @@ namespace PlayniteMcp.Tools
         /// return until someone at the PC answers it. Returns the work's result, or the committed one with
         /// <paramref name="finished"/> false while Playnite is still waiting.
         /// </summary>
-        protected JObject CallPlaynite(Func<Action<JObject>, JObject> work, out bool finished)
+        protected JObject CallPlaynite(Guid gameId, string gameName, Func<Action<JObject>, JObject> work, out bool finished)
         {
+            // One Playnite request per game at a time: Playnite marks the game only after its dialogs close, and a dialog's
+            // message loop runs queued work, so a repeated call would otherwise ask Playnite a second time.
+            if (!Watchers.TryBeginPlayniteCall(gameId))
+            {
+                finished = true;
+                return new JObject
+                {
+                    ["id"] = gameId.ToString(),
+                    ["name"] = gameName,
+                    ["method"] = "playnite",
+                    ["status"] = "not_started",
+                    ["error"] = PendingMessage(gameName)
+                };
+            }
+
             var done = new ManualResetEventSlim();
             var sync = new object();
             JObject committed = null;
             JObject result = null;
             Exception error = null;
-            var operation = Api.MainView.UIDispatcher.BeginInvoke(new Action(() =>
+            System.Windows.Threading.DispatcherOperation operation;
+            try
             {
-                try
+                operation = Api.MainView.UIDispatcher.BeginInvoke(new Action(() =>
                 {
-                    result = work(row =>
+                    try
                     {
-                        lock (sync)
+                        result = work(row =>
                         {
-                            committed = (JObject)row.DeepClone();
-                        }
-                    });
-                }
-                catch (Exception e)
-                {
-                    error = e;
-                }
-                finally
-                {
-                    done.Set();
-                }
-            }));
+                            lock (sync)
+                            {
+                                committed = (JObject)row.DeepClone();
+                            }
+                        });
+                    }
+                    catch (Exception e)
+                    {
+                        error = e;
+                    }
+                    finally
+                    {
+                        Watchers.EndPlayniteCall(gameId);
+                        done.Set();
+                    }
+                }));
+            }
+            catch
+            {
+                Watchers.EndPlayniteCall(gameId);
+                throw;
+            }
 
             if (done.Wait(ConfirmationWait))
             {
@@ -232,6 +273,7 @@ namespace PlayniteMcp.Tools
             finished = false;
             if (operation.Abort())
             {
+                Watchers.EndPlayniteCall(gameId);
                 throw new McpToolException($"Playnite's window is busy (it may be showing a dialog). {NoGameControlDone} Try again later.");
             }
 
@@ -260,11 +302,9 @@ namespace PlayniteMcp.Tools
         public override string Name => "install_game";
 
         public override string Description =>
-            $"Install up to {MaxIds} games on the Playnite PC; only when the user asks. Steam games: Steam must be running; the download " +
-            "starts silently in the chosen library ('steam_library', default the one with the most free space) and Playnite is updated " +
-            "when it finishes; follow it with get_install_status. Games with a EULA or other prompt before installing are untested and may " +
-            "wait for someone at the PC. Other games: Playnite asks their launcher to install, which may show a dialog on the PC that " +
-            "someone must confirm (needs_confirmation). Refused for installed or installing games.";
+            $"Install up to {MaxIds} games on the PC. Steam games (Steam must be running) download silently into 'steam_library' " +
+            "(default: most free space); follow with get_install_status. Other games go through their launcher, which may need " +
+            "someone at the PC to confirm.";
 
         public override JObject InputSchema => new JObject
         {
@@ -314,7 +354,7 @@ namespace PlayniteMcp.Tools
                     continue;
                 }
 
-                var row = CallPlaynite(commit => RequestInstall(target, callId, commit), out var finished);
+                var row = CallPlaynite(target.Id, target.Name, commit => RequestInstall(target, callId, commit), out var finished);
                 rows.Add(row);
                 if (!finished)
                 {
@@ -391,6 +431,7 @@ namespace PlayniteMcp.Tools
                 var manifest = target.IsSteam ? plan.Manifests[target.AppId.Value] : null;
                 var problem =
                     game == null ? "was removed from the library" :
+                    Watchers.HasPendingPlayniteCall(game.Id) ? "has a Playnite request still waiting (possibly a dialog on the PC)" :
                     game.IsInstalled ? "is already installed" :
                     game.IsInstalling || Watchers.Get(game.Id)?.Kind == WatchKind.Install ? "is already being installed" :
                     game.IsUninstalling ? "is being uninstalled" :
@@ -446,6 +487,7 @@ namespace PlayniteMcp.Tools
                     continue;
                 }
 
+                var logOffset = LogOffsetBeforeStart();
                 try
                 {
                     Steam.Client.Start(plan.Exe, arguments);
@@ -478,11 +520,11 @@ namespace PlayniteMcp.Tools
                 journal.Add(entry);
                 try
                 {
-                    var watcher = Watchers.Watch(game.Id, game.Name, target.AppId.Value, WatchKind.Install, Name, callId);
+                    var watcher = Watchers.Watch(game.Id, game.Name, target.AppId.Value, WatchKind.Install, Name, callId, logOffset);
                     row["watching"] = watcher != null;
                     if (watcher == null)
                     {
-                        row["warning"] = "Steam was asked to install the game, but the server is stopping, so Playnite will only notice at its next library update.";
+                        row["warning"] = "Steam was asked to install the game, but Playnite is closing, so it will only notice at its next library update.";
                     }
                 }
                 catch (Exception e)
@@ -567,10 +609,9 @@ namespace PlayniteMcp.Tools
         public override string Name => "uninstall_game";
 
         public override string Description =>
-            $"Uninstall up to {MaxIds} games from the Playnite PC, deleting their game files. Only when the user asked for it. " +
-            "Saves are usually kept by the launcher or cloud sync, but that is not guaranteed. Refused for running or launching games. " +
-            "Steam games: Steam must be running; uninstalls silently and Playnite is updated when Steam is done. " +
-            "Other games: Playnite asks their launcher, which may show a dialog on the PC that someone must confirm (needs_confirmation).";
+            $"Uninstall up to {MaxIds} games from the PC, deleting their game files. Saves are usually kept by the launcher or cloud " +
+            "sync, but that is not guaranteed. Steam games (Steam must be running) uninstall silently; follow with get_install_status. " +
+            "Other games go through their launcher, which may need someone at the PC to confirm.";
 
         public override JObject InputSchema => new JObject
         {
@@ -642,7 +683,7 @@ namespace PlayniteMcp.Tools
                     continue;
                 }
 
-                rows.Add(CallPlaynite(commit => RequestUninstall(target, callId, commit), out var finished));
+                rows.Add(CallPlaynite(target.Id, target.Name, commit => RequestUninstall(target, callId, commit), out var finished));
                 if (!finished)
                 {
                     blockedBy = target.Name;
@@ -658,8 +699,8 @@ namespace PlayniteMcp.Tools
 
             if (targets.Any(t => !t.IsSteam))
             {
-                result["confirmation_note"] = "For non-Steam games Playnite asked the game's launcher to uninstall it. The launcher may show its own " +
-                    "dialog on the PC's screen; someone has to confirm it there.";
+                result["confirmation_note"] = "For non-Steam games Playnite asked the game's launcher to uninstall it. Depending on the launcher, " +
+                    "it may show its own dialog on the PC's screen that someone has to confirm there.";
             }
 
             return result;
@@ -678,9 +719,12 @@ namespace PlayniteMcp.Tools
             {
                 var game = Api.Database.Games.Get(target.Id);
                 var manifest = target.IsSteam ? plan.Manifests[target.AppId.Value] : null;
+                // Playnite's flags only cover games it launched; Steam's registry also knows games started from Steam itself.
                 var problem =
                     game == null ? "was removed from the library" :
-                    game.IsRunning || game.IsLaunching || (manifest != null && (manifest.StateFlags & 64) != 0) ? "is running" :
+                    Watchers.HasPendingPlayniteCall(game.Id) ? "has a Playnite request still waiting (possibly a dialog on the PC)" :
+                    game.IsRunning || game.IsLaunching || (manifest != null && (manifest.StateFlags & 64) != 0) ||
+                        (target.IsSteam && Steam.Client.IsAppRunning(target.AppId.Value)) ? "is running" :
                     game.IsUninstalling || Watchers.Get(game.Id)?.Kind == WatchKind.Uninstall ? "is already being uninstalled" :
                     game.IsInstalling ? "is being installed" :
                     target.IsSteam && manifest?.HasInstalledFlag != true
@@ -736,15 +780,32 @@ namespace PlayniteMcp.Tools
                     continue;
                 }
 
+                var logOffset = LogOffsetBeforeStart();
+                string failure = null;
                 try
                 {
-                    Steam.Client.Start(plan.Exe, arguments);
+                    // +app_uninstall has no verified -ifrunning form, and steam.exe starts the client when it is not running.
+                    // Steam was checked when the call was planned; checking again right before running it leaves only the
+                    // moment between this check and Start, in which Steam would have to exit.
+                    if (!Steam.Client.IsRunning())
+                    {
+                        failure = "Steam is no longer running, so the uninstall was not started (running steam.exe would start Steam).";
+                    }
+                    else
+                    {
+                        Steam.Client.Start(plan.Exe, arguments);
+                    }
                 }
                 catch (Exception e)
                 {
                     Logger.Error(e, $"MCP uninstall_game could not run steam.exe for {game.Name}.");
+                    failure = "Could not run steam.exe: " + e.Message;
+                }
+
+                if (failure != null)
+                {
                     row["status"] = "failed";
-                    row["error"] = "Could not run steam.exe: " + e.Message;
+                    row["error"] = failure;
                     try
                     {
                         game.IsUninstalling = false;
@@ -768,11 +829,11 @@ namespace PlayniteMcp.Tools
                 journal.Add(entry);
                 try
                 {
-                    var watcher = Watchers.Watch(game.Id, game.Name, target.AppId.Value, WatchKind.Uninstall, Name, callId);
+                    var watcher = Watchers.Watch(game.Id, game.Name, target.AppId.Value, WatchKind.Uninstall, Name, callId, logOffset);
                     row["watching"] = watcher != null;
                     if (watcher == null)
                     {
-                        row["warning"] = "Steam was asked to uninstall the game, but the server is stopping, so Playnite will only notice at its next library update.";
+                        row["warning"] = "Steam was asked to uninstall the game, but Playnite is closing, so it will only notice at its next library update.";
                     }
                 }
                 catch (Exception e)
@@ -808,9 +869,11 @@ namespace PlayniteMcp.Tools
             entry["install_directory"] = game.InstallDirectory;
             Gate.Journal(new[] { entry });
 
+            // Playnite itself asks nothing before uninstalling (GamesEditor.UnInstallGame); a launcher may, or Playnite may
+            // ask which uninstall action to use. Only a call still blocked after the wait says someone may need to answer.
             row["status"] = "waiting_for_confirmation";
             row["needs_confirmation"] = true;
-            row["message"] = "Playnite is waiting on the PC's screen: the launcher or Playnite shows a dialog someone has to answer there.";
+            row["message"] = "Playnite has not returned yet: it or the launcher may be showing a dialog on the PC that someone has to answer.";
             commit(row);
 
             try
@@ -827,6 +890,7 @@ namespace PlayniteMcp.Tools
             }
 
             row["status"] = game.IsInstalled ? "requested" : "uninstalled";
+            row["needs_confirmation"] = false;
             row["playnite_uninstalling"] = game.IsUninstalling;
             row["message"] = !game.IsInstalled ? "Playnite reports the game uninstalled."
                 : game.IsUninstalling ? "Playnite handed the uninstall to the game's launcher. It may show its own dialog on the PC that someone has to confirm."
@@ -848,7 +912,7 @@ namespace PlayniteMcp.Tools
         public override string Name => "start_game";
 
         public override string Description =>
-            "Start an installed game on the Playnite PC, as if Play was clicked; only when the user asks. Refused if it is not installed, " +
+            "Start an installed game on the Playnite PC, as if Play was clicked. Refused if it is not installed, " +
             "or while another game is running or launching unless allow_while_running is true. A game with several play actions makes " +
             "Playnite ask on the PC's screen which one to use (needs_confirmation).";
 
@@ -876,7 +940,13 @@ namespace PlayniteMcp.Tools
             }
 
             var allowWhileRunning = Args.Bool(arguments, "allow_while_running") ?? false;
-            var row = CallPlaynite(commit => Start(id, allowWhileRunning, commit), out var finished);
+            // Checked without the UI thread, which may be inside that very dialog.
+            if (Watchers.HasPendingPlayniteCall(id))
+            {
+                throw new McpToolException(PendingMessage(id.ToString()) + " " + Nothing);
+            }
+
+            var row = CallPlaynite(id, id.ToString(), commit => Start(id, allowWhileRunning, commit), out var finished);
             if (!finished)
             {
                 row["message"] = "Playnite is waiting on the PC's screen, for example asking which play action to use or showing an error. " +

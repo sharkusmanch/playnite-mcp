@@ -112,6 +112,8 @@ namespace PlayniteMcp
         public override void OnApplicationStopped(OnApplicationStoppedEventArgs args)
         {
             StopServer();
+            steamWatchers?.StopAll();
+            steamWatchers = null;
         }
 
         public override ISettings GetSettings(bool firstRunSettings)
@@ -145,7 +147,16 @@ namespace PlayniteMcp
             changeBudget.MaxChangesPerHour = Settings.MaxChangesPerHour;
             writeGate = new WriteGate(changeBudget, Path.Combine(GetPluginUserDataPath(), "changes.jsonl"));
             var gate = writeGate;
-            steamWatchers = new SteamWatchers(PlayniteApi, new SteamLocal(new SteamClient()), gate);
+            // Steam watchers outlive server restarts (saving settings), like the change budget; they only take the new gate.
+            if (steamWatchers == null)
+            {
+                steamWatchers = new SteamWatchers(PlayniteApi, new SteamLocal(new SteamClient()), gate);
+            }
+            else
+            {
+                steamWatchers.Gate = gate;
+            }
+
             var watchers = steamWatchers;
             var version = GetType().Assembly.GetName().Version.ToString(3);
             var search = new SearchGamesTool(PlayniteApi);
@@ -242,8 +253,6 @@ namespace PlayniteMcp
             // Called on the UI thread, where queued writes also check the gate.
             writeGate?.Close();
             writeGate = null;
-            steamWatchers?.StopAll();
-            steamWatchers = null;
             server?.Dispose();
             server = null;
         }
