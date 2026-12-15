@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Net;
@@ -34,26 +35,92 @@ namespace PlayniteMcp.Mcp
         private readonly McpHandler handler;
         private readonly int port;
         private readonly string listenAddress;
+        private readonly bool allowRemoteFullAccess;
         private readonly byte[] tokenBytes;
         private readonly byte[] readOnlyTokenBytes;
         private readonly int maxBodyBytes;
         private readonly SemaphoreSlim slots;
         private readonly SemaphoreSlim readOnlySlots;
         private readonly TimeSpan bodyDeadline;
-        private HttpListener listener;
+        private readonly object sync = new object();
+        private readonly List<string> addresses;
+        private readonly Dictionary<string, HttpListener> listeners = new Dictionary<string, HttpListener>();
+        private readonly Dictionary<string, string> failures = new Dictionary<string, string>();
+        private readonly TimeSpan retryInterval;
+        private Timer retry;
+        private bool disposed;
 
+        /// <summary>How often addresses that could not be bound (e.g. Tailscale not up yet at logon) are tried again.</summary>
+        public static readonly TimeSpan DefaultRetryInterval = TimeSpan.FromMinutes(1);
+
+        /// <summary>The URL clients on this PC use. 127.0.0.1 is always served, so this never depends on a VPN.</summary>
         public string Endpoint => ListenAddress.Endpoint(listenAddress, port);
 
-        /// <summary>The address the listener is bound to: 127.0.0.1, an address of this PC, or * for every interface.</summary>
-        public string ListeningOn => ListenAddress.Normalize(listenAddress) ?? ListenAddress.Local;
+        /// <summary>Raised (on a timer thread) when an address that failed to bind starts listening.</summary>
+        public event Action StateChanged;
+
+        /// <summary>For tests: returns an error to treat an address as failing to bind, or null to bind it for real.</summary>
+        public Func<string, Exception> StartFault { get; set; }
+
+        /// <summary>Addresses that are not listening, with why; retried every <see cref="DefaultRetryInterval"/>.</summary>
+        public Dictionary<string, string> Failures
+        {
+            get
+            {
+                lock (sync)
+                {
+                    return new Dictionary<string, string>(failures);
+                }
+            }
+        }
+
+        /// <summary>Addresses other machines can use now (not 127.0.0.1).</summary>
+        public List<string> RemoteAddresses
+        {
+            get
+            {
+                lock (sync)
+                {
+                    return listeners.Keys.Where(a => a != ListenAddress.Local).ToList();
+                }
+            }
+        }
+
+        /// <summary>One line for the settings view: where it runs, who else can reach it, and what is not listening.</summary>
+        public string Status
+        {
+            get
+            {
+                var remote = RemoteAddresses;
+                var failed = Failures;
+                var text = $"Running at {Endpoint}.";
+                if (remote.Count > 0)
+                {
+                    text += " Reachable from other machines at " + string.Join(", ", remote.Select(a => a == ListenAddress.All
+                        ? $"every network address of this PC, port {port}"
+                        : $"http://{a}:{port}/mcp")) + ".";
+                }
+
+                foreach (var failure in failed)
+                {
+                    text += $" Not listening on {(failure.Key == ListenAddress.All ? "every interface" : failure.Key)}: {failure.Value} " +
+                        $"Retrying every {retryInterval.TotalSeconds.ToString("0", System.Globalization.CultureInfo.InvariantCulture)} seconds.";
+                }
+
+                return text;
+            }
+        }
 
         public McpHttpServer(McpHandler handler, int port, string token, string readOnlyToken = null,
             int maxBodyBytes = DefaultMaxBodyBytes, int maxConcurrentRequests = DefaultMaxConcurrentRequests, TimeSpan? bodyDeadline = null,
-            string listenAddress = ListenAddress.Local)
+            string listenAddress = ListenAddress.Local, TimeSpan? retryInterval = null, bool allowRemoteFullAccess = false)
         {
             this.handler = handler;
             this.port = port;
-            this.listenAddress = ListenAddress.Normalize(listenAddress) ?? throw new ArgumentException($"'{listenAddress}' is not a listen address.", nameof(listenAddress));
+            this.listenAddress = ListenAddress.NormalizeList(listenAddress) ?? throw new ArgumentException($"'{listenAddress}' is not a listen address.", nameof(listenAddress));
+            addresses = ListenAddress.Split(this.listenAddress);
+            this.retryInterval = retryInterval ?? DefaultRetryInterval;
+            this.allowRemoteFullAccess = allowRemoteFullAccess;
             // The supplied token is trimmed in IsAuthorized, so trim the configured one the same way.
             tokenBytes = Encoding.UTF8.GetBytes((token ?? string.Empty).Trim());
             readOnlyTokenBytes = string.IsNullOrWhiteSpace(readOnlyToken) ? null : Encoding.UTF8.GetBytes(readOnlyToken.Trim());
@@ -64,10 +131,60 @@ namespace PlayniteMcp.Mcp
             this.bodyDeadline = bodyDeadline ?? ClientTimeout;
         }
 
+        /// <summary>
+        /// Starts a listener per address. 127.0.0.1 always runs and its failure (e.g. the port is taken) is thrown. Other
+        /// addresses that cannot be bound are recorded in <see cref="Failures"/> and retried, so a VPN address that is not up
+        /// yet never takes local access down with it. With "*", 127.0.0.1 runs on its own until the wildcard binds.
+        /// </summary>
         public void Start()
         {
-            listener = new HttpListener();
-            listener.Prefixes.Add(ListenAddress.Prefix(listenAddress, port));
+            lock (sync)
+            {
+                var wildcard = addresses.Contains(ListenAddress.All);
+                if (!wildcard || !TryStart(ListenAddress.All))
+                {
+                    var local = Bind(ListenAddress.Local);
+                    listeners[ListenAddress.Local] = local;
+                }
+
+                foreach (var address in addresses.Where(a => a != ListenAddress.Local && a != ListenAddress.All))
+                {
+                    TryStart(address);
+                }
+
+                if (failures.Count > 0)
+                {
+                    retry = new Timer(_ => Retry(), null, retryInterval, retryInterval);
+                }
+            }
+        }
+
+        private bool TryStart(string address)
+        {
+            try
+            {
+                listeners[address] = Bind(address);
+                failures.Remove(address);
+                return true;
+            }
+            catch (Exception e)
+            {
+                failures[address] = ListenAddress.StartFailure(e, address, port);
+                logger.Warn(e, $"Playnite MCP server could not listen on {address}:{port}.");
+                return false;
+            }
+        }
+
+        private HttpListener Bind(string address)
+        {
+            var fault = StartFault?.Invoke(address);
+            if (fault != null)
+            {
+                throw fault;
+            }
+
+            var listener = new HttpListener();
+            listener.Prefixes.Add(ListenAddress.Prefix(address, port));
             try
             {
                 // Without these a client that sends its body slowly holds a request slot indefinitely.
@@ -80,33 +197,97 @@ namespace PlayniteMcp.Mcp
                 logger.Warn(e, "Could not set MCP listener timeouts.");
             }
 
-            listener.Start();
-            Task.Run(AcceptLoop);
+            try
+            {
+                listener.Start();
+            }
+            catch
+            {
+                listener.Close();
+                throw;
+            }
+
+            Task.Run(() => AcceptLoop(listener));
+            return listener;
+        }
+
+        private void Retry()
+        {
+            var changed = false;
+            lock (sync)
+            {
+                if (disposed)
+                {
+                    return;
+                }
+
+                foreach (var address in failures.Keys.ToList())
+                {
+                    if (TryStart(address))
+                    {
+                        changed = true;
+                        logger.Info($"Playnite MCP server now also listens on {address}:{port}.");
+                    }
+                }
+
+                if (failures.Count == 0)
+                {
+                    retry?.Dispose();
+                    retry = null;
+                }
+            }
+
+            if (changed)
+            {
+                try
+                {
+                    StateChanged?.Invoke();
+                }
+                catch (Exception e)
+                {
+                    logger.Error(e, "MCP server state change handler failed.");
+                }
+            }
         }
 
         public void Dispose()
         {
-            var current = listener;
-            listener = null;
-            try
+            List<HttpListener> current;
+            lock (sync)
             {
-                current?.Close();
+                disposed = true;
+                retry?.Dispose();
+                retry = null;
+                current = listeners.Values.ToList();
+                listeners.Clear();
             }
-            catch (ObjectDisposedException)
+
+            foreach (var listener in current)
             {
+                try
+                {
+                    listener.Close();
+                }
+                catch (ObjectDisposedException)
+                {
+                }
             }
         }
 
-        private async Task AcceptLoop()
+        private async Task AcceptLoop(HttpListener listener)
         {
-            while (listener?.IsListening == true)
+            while (listener.IsListening)
             {
                 HttpListenerContext context;
                 try
                 {
                     context = await listener.GetContextAsync().ConfigureAwait(false);
                 }
-                catch (Exception) when (listener == null || !listener.IsListening)
+                catch (Exception) when (!listener.IsListening)
+                {
+                    return;
+                }
+                catch (ObjectDisposedException)
                 {
                     return;
                 }
@@ -144,6 +325,14 @@ namespace PlayniteMcp.Mcp
                 {
                     response.AddHeader("WWW-Authenticate", "Bearer");
                     WriteStatus(response, 401);
+                    return;
+                }
+
+                // Other machines get read tools only, unless the user allowed full access from them: the token may have
+                // crossed the network in plain HTTP, and changing the library or installing games is the risky part.
+                if (access == Access.Full && !allowRemoteFullAccess && !IsThisPc(request.RemoteEndPoint?.Address, request.LocalEndPoint?.Address))
+                {
+                    WriteJson(response, 403, McpHandler.Error(null, -32001, RemoteFullAccessRefused));
                     return;
                 }
 
@@ -391,6 +580,35 @@ namespace PlayniteMcp.Mcp
             }
 
             return diff == 0;
+        }
+
+        public const string RemoteFullAccessRefused =
+            "The full-access token is only accepted from the PC running Playnite. Use the read-only token from other machines, " +
+            "or enable 'Allow full access from other machines' in the Playnite MCP Server settings.";
+
+        /// <summary>Loopback, or a connection from one of this PC's own addresses to another (e.g. to its Tailscale address).</summary>
+        public static bool IsThisPc(IPAddress remote, IPAddress local)
+        {
+            if (remote == null)
+            {
+                return false;
+            }
+
+            if (IPAddress.IsLoopback(remote) || remote.Equals(local))
+            {
+                return true;
+            }
+
+            try
+            {
+                return System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces()
+                    .SelectMany(n => n.GetIPProperties().UnicastAddresses)
+                    .Any(u => u.Address.Equals(remote));
+            }
+            catch (System.Net.NetworkInformation.NetworkInformationException)
+            {
+                return false;
+            }
         }
 
         private static bool IsAllowedOrigin(string origin)

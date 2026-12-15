@@ -50,22 +50,26 @@
             <TextBlock Margin="0,6,0,0" TextWrapping="Wrap" Opacity="0.75"
                        Text="Clients using the read-only token can only use read tools, even when modifications are allowed. Tokens are stored encrypted for your Windows account." />
             <StackPanel Orientation="Horizontal" Margin="0,20,0,0">
-                <TextBlock Text="Listen address:" VerticalAlignment="Center" Margin="0,0,10,0" />
-                <TextBox Width="160" Text="{Binding ListenAddress, UpdateSourceTrigger=PropertyChanged}" />
+                <TextBlock Text="Listen addresses:" VerticalAlignment="Center" Margin="0,0,10,0" />
+                <TextBox Width="260" Text="{Binding ListenAddress, UpdateSourceTrigger=PropertyChanged}" />
             </StackPanel>
             <TextBlock Margin="0,6,0,0" TextWrapping="Wrap" Opacity="0.75"
-                       Text="127.0.0.1 (default): only programs on this PC can connect. An IPv4 address of this PC (e.g. its Tailscale address) lets other machines on that network connect; * listens on every network interface, including your LAN." />
+                       Text="127.0.0.1 (this PC) is always included. Add IPv4 addresses of this PC, separated by commas, to let other machines on those networks connect, e.g. 127.0.0.1, 100.64.0.1 for a Tailscale address. * listens on every network interface, including your LAN. If an address is not available (e.g. Tailscale is not connected yet), the server keeps running on this PC and tries that address again every minute." />
             <StackPanel Visibility="{Binding IsRemote, Converter={StaticResource Visible}}">
+                <TextBlock Margin="0,8,0,0" TextWrapping="Wrap" Text="{Binding RemoteEndpoints, StringFormat='Other machines connect to: {0}'}" />
                 <TextBlock Margin="0,8,0,0" TextWrapping="Wrap" FontWeight="Bold"
-                           Text="Other machines can now reach this server. Anyone who has a token gets its access, and plain HTTP sends the token unencrypted: prefer an encrypted network such as Tailscale, and give remote clients the read-only token unless they need to make changes." />
+                           Text="Plain HTTP sends the token unencrypted, so prefer an encrypted network such as Tailscale. Other machines only get read tools unless you allow full access below." />
+                <CheckBox Content="Allow full access from other machines" IsChecked="{Binding AllowRemoteFullAccess}" Margin="0,8,0,0" />
+                <TextBlock Margin="0,4,0,0" TextWrapping="Wrap" Opacity="0.75"
+                           Text="When off, the full-access token is refused from other machines; they use the read-only token. When on, they can use every tool this PC can, within the settings above." />
                 <TextBlock Margin="0,8,0,4" TextWrapping="Wrap" Opacity="0.75"
-                           Text="Windows only lets Playnite listen on such an address after a one-time URL reservation. Run in an administrator terminal:" />
+                           Text="Windows only lets Playnite listen on these addresses after a one-time URL reservation per address. Run in an administrator terminal:" />
                 <DockPanel>
                     <Button DockPanel.Dock="Right" Content="Copy" Margin="10,0,0,0" VerticalAlignment="Top" Command="{Binding CopyUrlAclCommand}" />
                     <TextBox IsReadOnly="True" TextWrapping="Wrap" Text="{Binding UrlAclCommand, Mode=OneWay}" />
                 </DockPanel>
                 <TextBlock Margin="0,8,0,4" TextWrapping="Wrap" Opacity="0.75"
-                           Text="and let the port through Windows Firewall (administrator PowerShell; add -RemoteAddress to limit who can connect, e.g. 100.64.0.0/10 for a Tailscale network):" />
+                           Text="and let the port through Windows Firewall (administrator PowerShell; the rule only admits the tailnet for Tailscale addresses, otherwise private networks):" />
                 <DockPanel>
                     <Button DockPanel.Dock="Right" Content="Copy" Margin="10,0,0,0" VerticalAlignment="Top" Command="{Binding CopyFirewallCommand}" />
                     <TextBox IsReadOnly="True" TextWrapping="Wrap" Text="{Binding FirewallCommand, Mode=OneWay}" />
@@ -122,7 +126,7 @@
             </DockPanel>
 
             <TextBlock Margin="0,20,0,0" TextWrapping="Wrap" Opacity="0.75"
-                       Text="Changes take effect when you save. The server only listens on this computer (127.0.0.1)." />
+                       Text="Changes take effect when you save." />
         </StackPanel>
     </ScrollViewer>
 </UserControl>

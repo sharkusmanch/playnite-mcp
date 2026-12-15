@@ -20,7 +20,7 @@ Ask things like:
 
 - **Live access:** the assistant queries Playnite's database directly, so answers always reflect your current library.
 - **Built for large libraries:** search supports filters, sorting and paging and returns compact rows, so thousands of games don't flood the assistant's context.
-- **Local and authenticated:** by default the server listens on `127.0.0.1` only, and every request needs an access token. A *Listen address* setting can open it to another network, such as a tailnet. A separate read-only token gives clients the read tools and nothing else.
+- **Local and authenticated:** by default the server listens on `127.0.0.1` only, and every request needs an access token. A *Listen addresses* setting can also open it to another network, such as a tailnet, with read tools only by default. A separate read-only token gives clients the read tools and nothing else.
 - **Read-only by default:** write tools exist but refuse to run until you enable *Allow modifications*. While writes are off, the assistant tells you how to turn them on instead of claiming it can't do it. Installing, uninstalling and starting games needs a second setting, *Allow game control*.
 
 ## Similar projects
@@ -175,33 +175,24 @@ Playnite's Steam add-on only watches installs it started itself. So for each Ste
 
 ### Reaching the server from other machines
 
-The **Listen address** setting chooses where the server listens:
-- `127.0.0.1` (the default): only programs on this PC.
-- An IPv4 address of this PC, such as its Tailscale address: machines on that network.
+The **Listen addresses** setting chooses where the server listens. `127.0.0.1` (this PC) is always included, so local clients never depend on a VPN. Add to it:
+- IPv4 addresses of this PC, separated by commas, such as its Tailscale address: `127.0.0.1, 100.64.0.1`. Machines on that network connect to `http://100.64.0.1:39821/mcp`.
 - `*`: every network interface, including your LAN.
 
-An address that is no longer valid when Playnite loads falls back to `127.0.0.1`, never to every interface.
+If an added address can't be used (for example, Tailscale isn't connected yet at logon, or its address changed), the server keeps running on `127.0.0.1`, says why in its status and a notification, and tries the address again every minute. A stored value that is not valid falls back to `127.0.0.1`, never to every interface.
 
-Windows lets a program that isn't running as administrator listen on another address only after a one-time URL reservation. The settings show both commands to run in an administrator terminal:
+Windows lets a program that isn't running as administrator listen on another address only after a one-time URL reservation **for that exact address**: a reservation for `http://+:39821/` does not cover `http://100.64.0.1:39821/`. The settings show the commands to run in an administrator terminal, for example:
 
 ```
-netsh http add urlacl url=http://+:39821/ user="DOMAIN\you"
-New-NetFirewallRule -DisplayName "Playnite MCP Server" -Direction Inbound -Protocol TCP -LocalPort 39821 -Action Allow
+netsh http add urlacl url=http://100.64.0.1:39821/ user="DOMAIN\you"
+New-NetFirewallRule -DisplayName "Playnite MCP Server" -Direction Inbound -Protocol TCP -LocalPort 39821 -Action Allow -RemoteAddress 100.64.0.0/10
 ```
 
-If the reservation is missing, the server status says so and names the command.
+For Tailscale addresses the firewall rule only admits the tailnet; otherwise it is limited to private networks.
 
-Plain HTTP sends the token unencrypted. Prefer an encrypted network such as Tailscale, limit the firewall rule with `-RemoteAddress` (e.g. `100.64.0.0/10`), and give remote clients the read-only token unless they need to make changes.
+**Other machines get read tools only.** The full-access token is refused from other machines unless you turn on *Allow full access from other machines*; give them the read-only token. Plain HTTP sends the token unencrypted, so prefer an encrypted network such as Tailscale.
 
-A Tailscale address can change. If the chosen address is no longer on the PC, the server doesn't start and its status says why. Listening on `*` avoids that, at the cost of also listening on the LAN.
-- There are two tokens. The **full-access token** can use write tools when *Allow modifications* is on. The **read-only token** can never use them; give it to any client that only needs to read.
-- Tokens are stored in `config.json` encrypted with Windows DPAPI for your account, so other Windows accounts can't read them. Programs running under your own account still can. If the file is copied to another account or PC, the tokens can't be decrypted there and new ones are generated.
-- Requests are limited to 256 KiB and 8 at a time, 2 of which only the full-access token can use. JSON-RPC batches are refused, and a client must send its whole request within 10 seconds.
-- If you used the original extension (`PlayniteMcp_147fd9df-...`), its plain-text token is still in `%APPDATA%\Playnite\ExtensionsData\147fd9df-a4bd-498d-a4cd-78a4d2c4cc31\config.json`. This fork never reads it; delete that folder once you have uninstalled the original.
-- **The assistant decides what it reads, and with a cloud model that data is sent to the model provider.** That can include game names, playtime, notes and other library data. Use a local model (LM Studio, Ollama with Open WebUI, ...) if you want everything to stay on your machine.
-- `get_library_health` reads Playnite's `extensions.log` and, unless called with `check_updates: false`, asks the Playnite add-on database (`api.playnite.link`) for the latest version of each installed add-on, the same request Playnite makes for its own update check. Results are cached for 6 hours.
-- If a token leaks, click its *Regenerate* button in the settings, save, and update your clients.
-
+A leftover reservation for `http://+:39821/` can stop the server from starting even on `127.0.0.1`; the status then names the `netsh http delete urlacl` command that removes it.
 ## Troubleshooting
 
 - **The server doesn't start:** Playnite shows a notification, and the settings page shows the error. This is usually a port already used by another program; pick a different port.

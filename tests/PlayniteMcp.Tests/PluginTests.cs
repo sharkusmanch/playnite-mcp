@@ -106,7 +106,7 @@ namespace PlayniteMcp.Tests
             Load(writes: writes);
             plugin.OnApplicationStarted(null);
 
-            Assert.That(ViewModel().Status, Is.EqualTo($"Running at http://127.0.0.1:{port}/mcp"));
+            Assert.That(ViewModel().Status, Is.EqualTo($"Running at http://127.0.0.1:{port}/mcp."));
             var init = Rpc(port, "tok", "{\"id\":1,\"method\":\"initialize\"}")["result"];
             Assert.That((string)init["serverInfo"]["version"], Is.EqualTo(typeof(PlayniteMcpPlugin).Assembly.GetName().Version.ToString(3)));
             Assert.That(((string)init["instructions"]).Contains("Modifications are currently disabled"), Is.EqualTo(!writes));
@@ -301,7 +301,7 @@ namespace PlayniteMcp.Tests
             settings.BeginEdit();
             Assert.That(settings.Token, Is.EqualTo("tok"));
             Assert.That(changed, Does.Contain("Status"));
-            Assert.That(settings.Status, Is.EqualTo($"Running at http://127.0.0.1:{port}/mcp"));
+            Assert.That(settings.Status, Is.EqualTo($"Running at http://127.0.0.1:{port}/mcp."));
         }
 
         [TestCase(1023, "t", "Port must be between 1024 and 65535.")]
@@ -331,7 +331,7 @@ namespace PlayniteMcp.Tests
             settings.Port = 5000;
             settings.Token = "T";
 
-            Assert.That(changed, Is.EqualTo(new[] { "Port", "Endpoint", "ClaudeCommand", "ClaudeDesktopConfig", "JsonConfig", "UrlAclCommand", "FirewallCommand", "Token", "ClaudeCommand", "ClaudeDesktopConfig", "JsonConfig" }));
+            Assert.That(changed, Is.EqualTo(new[] { "Port", "Endpoint", "ClaudeCommand", "ClaudeDesktopConfig", "JsonConfig", "UrlAclCommand", "FirewallCommand", "RemoteEndpoints", "Token", "ClaudeCommand", "ClaudeDesktopConfig", "JsonConfig" }));
             Assert.That(settings.ClaudeCommand, Is.EqualTo(
                 "claude mcp add --transport http --scope user playnite http://127.0.0.1:5000/mcp --header \"Authorization: Bearer T\""));
             Assert.That(Json.Parse(settings.JsonConfig).Compact(), Is.EqualTo(
@@ -492,7 +492,7 @@ namespace PlayniteMcp.Tests
             Load(listenAddress: "not-an-address");
             Assert.That(ViewModel().ListenAddress, Is.EqualTo("127.0.0.1"));
             plugin.OnApplicationStarted(null);
-            Assert.That(ViewModel().Status, Is.EqualTo($"Running at http://127.0.0.1:{port}/mcp"));
+            Assert.That(ViewModel().Status, Is.EqualTo($"Running at http://127.0.0.1:{port}/mcp."));
             Rpc(port, "tok", "{\"id\":1,\"method\":\"tools/list\"}");
         }
 
@@ -505,14 +505,24 @@ namespace PlayniteMcp.Tests
 
             settings.ListenAddress = "1.2";
             Assert.That(settings.VerifySettings(out var errors), Is.False);
-            Assert.That(errors, Has.Some.StartsWith("Listen address must be"));
+            Assert.That(errors, Has.Some.StartsWith("Listen addresses must be"));
 
+            var changed = new List<string>();
+            settings.PropertyChanged += (s, e) => changed.Add(e.PropertyName);
             settings.ListenAddress = "100.64.0.7";
+            Assert.That(changed, Does.Contain("UrlAclCommand").And.Contain("FirewallCommand").And.Contain("RemoteEndpoints"));
             Assert.That(settings.IsRemote, Is.True);
-            Assert.That(settings.Endpoint, Is.EqualTo($"http://100.64.0.7:{port}/mcp"));
-            Assert.That(settings.ClaudeCommand, Does.Contain($"http://100.64.0.7:{port}/mcp"));
-            Assert.That(settings.UrlAclCommand, Does.Contain($"http://+:{port}/"));
+            // This PC keeps using 127.0.0.1, which is always served; other machines use the added address.
+            Assert.That(settings.Endpoint, Is.EqualTo($"http://127.0.0.1:{port}/mcp"));
+            Assert.That(settings.RemoteEndpoints, Is.EqualTo($"http://100.64.0.7:{port}/mcp"));
+            Assert.That(settings.UrlAclCommand, Does.Contain($"url=http://100.64.0.7:{port}/ "));
+            Assert.That(settings.FirewallCommand, Does.EndWith("-RemoteAddress 100.64.0.0/10"));
+            settings.AllowRemoteFullAccess = true;
+            settings.EndEdit();
+            Assert.That(Saved().ListenAddress, Is.EqualTo("127.0.0.1, 100.64.0.7"));
+            Assert.That(Saved().AllowRemoteFullAccess, Is.True);
 
+            settings.BeginEdit();
             settings.ListenAddress = " LOCALHOST ";
             Assert.That(settings.VerifySettings(out _), Is.True);
             settings.EndEdit();
@@ -528,17 +538,21 @@ namespace PlayniteMcp.Tests
             settings.ListenAddress = "*";
             settings.EndEdit();
 
-            // Without administrator rights Windows refuses the prefix until it is reserved; as administrator (CI) it runs.
-            if (ViewModel().Status.StartsWith("Running"))
+            // Without administrator rights Windows refuses the wildcard until it is reserved, and this PC keeps working;
+            // as administrator (CI) it runs on every interface.
+            if (ViewModel().Status.Contains("Not listening"))
             {
-                Assert.That(ViewModel().Status, Is.EqualTo(
-                    $"Running at http://127.0.0.1:{port}/mcp, and reachable from other machines on every network address of this PC port {port}."));
-                Rpc(port, "tok", "{\"id\":1,\"method\":\"tools/list\"}");
+                Assert.That(ViewModel().Status, Does.StartWith($"Running at http://127.0.0.1:{port}/mcp. Not listening on every interface:")
+                    .And.Contain("netsh http add urlacl url=http://+:" + port + "/"));
+                playnite.Api.Notifications.Received().Add(Arg.Is<NotificationMessage>(n => n.Id == "PlayniteMcp_ListenWarning"));
             }
             else
             {
-                Assert.That(ViewModel().Status, Does.Contain("access denied").And.Contain("netsh http add urlacl url=http://+:" + port + "/"));
+                Assert.That(ViewModel().Status, Is.EqualTo(
+                    $"Running at http://127.0.0.1:{port}/mcp. Reachable from other machines at every network address of this PC, port {port}."));
             }
+
+            Rpc(port, "tok", "{\"id\":1,\"method\":\"tools/list\"}");
 
             Assert.That(Saved().ListenAddress, Is.EqualTo("*"));
         }

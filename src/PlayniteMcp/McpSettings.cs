@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
@@ -15,6 +16,9 @@ namespace PlayniteMcp
 
         /// <summary>See <see cref="PlayniteMcp.ListenAddress"/>; 127.0.0.1 unless the user chose otherwise.</summary>
         public string ListenAddress { get; set; } = PlayniteMcp.ListenAddress.Local;
+
+        /// <summary>Accept the full-access token from other machines; off by default, so they only get read tools.</summary>
+        public bool AllowRemoteFullAccess { get; set; } = false;
 
         /// <summary>Full access: read tools, and write tools when <see cref="AllowModifications"/> is on.</summary>
         public string Token { get; set; }
@@ -53,16 +57,17 @@ namespace PlayniteMcp
     }
 
     /// <summary>
-    /// Where the server listens. "127.0.0.1" (the default) is this PC only. An IPv4 address of this PC (such as its
-    /// Tailscale address) or "*" for every interface makes it reachable from other machines; Windows (HTTP.sys) then
-    /// needs a URL reservation made once as administrator, and the firewall must let the port in.
+    /// Where the server listens: a list of addresses. 127.0.0.1 (this PC) is always part of it, so local clients never
+    /// depend on a VPN. IPv4 addresses of this PC (such as its Tailscale address) or "*" for every interface make it
+    /// reachable from other machines; Windows (HTTP.sys) then needs a URL reservation per address, made once as
+    /// administrator, and the firewall must let the port in.
     /// </summary>
     public static class ListenAddress
     {
         public const string Local = "127.0.0.1";
         public const string All = "*";
 
-        /// <summary>The canonical form of an accepted address, or null when it is not one.</summary>
+        /// <summary>The canonical form of one accepted address, or null when it is not one.</summary>
         public static string Normalize(string text)
         {
             text = text?.Trim();
@@ -78,43 +83,112 @@ namespace PlayniteMcp
 
             // Four dotted decimal numbers only: IPAddress.TryParse also takes "1" or "1.2", and may read "010" as octal.
             var parts = text.Split('.');
-            return parts.Length == 4 && parts.All(p => p.Length > 0 && p.Length <= 3 && p.All(char.IsDigit) && (p.Length == 1 || p[0] != '0')) &&
-                System.Net.IPAddress.TryParse(text, out var ip) && ip.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork
-                ? ip.ToString()
-                : null;
+            if (parts.Length != 4 || !parts.All(p => p.Length > 0 && p.Length <= 3 && p.All(c => c >= '0' && c <= '9') && (p.Length == 1 || p[0] != '0')) ||
+                !System.Net.IPAddress.TryParse(text, out var ip) || ip.AddressFamily != System.Net.Sockets.AddressFamily.InterNetwork)
+            {
+                return null;
+            }
+
+            var bytes = ip.GetAddressBytes();
+            // Other loopback addresses are this PC too; multicast and broadcast can never be listened on.
+            return bytes[0] == 127 ? Local : bytes[0] >= 224 ? null : ip.ToString();
         }
 
-        public static bool IsLocal(string address) => (Normalize(address) ?? Local) == Local;
+        /// <summary>
+        /// The canonical form of a list (comma, semicolon or space separated): 127.0.0.1 first, then the other addresses,
+        /// or "*" alone. Null when any entry is not an address.
+        /// </summary>
+        public static string NormalizeList(string text)
+        {
+            var entries = (text ?? "").Split(new[] { ',', ';', ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
+            var addresses = new List<string> { Local };
+            foreach (var entry in entries)
+            {
+                var address = Normalize(entry);
+                if (address == null)
+                {
+                    return null;
+                }
 
-        /// <summary>The HTTP.sys prefix to register.</summary>
+                if (!addresses.Contains(address))
+                {
+                    addresses.Add(address);
+                }
+            }
+
+            return addresses.Contains(All) ? All : string.Join(", ", addresses);
+        }
+
+        /// <summary>The addresses of a normalized list.</summary>
+        public static List<string> Split(string list) =>
+            (NormalizeList(list) ?? Local).Split(new[] { ", " }, StringSplitOptions.None).ToList();
+
+        public static bool IsLocal(string list) => (NormalizeList(list) ?? Local) == Local;
+
+        /// <summary>The addresses other machines can use (all but 127.0.0.1).</summary>
+        public static List<string> Remote(string list) => Split(list).Where(a => a != Local).ToList();
+
+        /// <summary>The HTTP.sys prefix to register for one address.</summary>
         public static string Prefix(string address, int port) => $"http://{(Normalize(address) == All ? "+" : Normalize(address) ?? Local)}:{port}/";
 
-        /// <summary>The URL a client on this PC uses; for every interface that is still 127.0.0.1.</summary>
-        public static string Endpoint(string address, int port) =>
-            $"http://{(Normalize(address) == All ? Local : Normalize(address) ?? Local)}:{port}/mcp";
+        /// <summary>The URL clients on this PC use: always 127.0.0.1.</summary>
+        public static string Endpoint(string list, int port) => $"http://{Local}:{port}/mcp";
 
-        /// <summary>The URL reservation that lets Playnite (not running as administrator) listen on a non-local address.</summary>
-        public static string UrlAclCommand(int port) =>
-            $"netsh http add urlacl url=http://+:{port}/ user=\"{Environment.UserDomainName}\\{Environment.UserName}\"";
+        /// <summary>
+        /// The URL reservations that let Playnite (not running as administrator) listen on the list's other addresses.
+        /// HTTP.sys keeps each kind of host apart: a reservation for http://+:port/ does not cover http://100.64.0.1:port/.
+        /// </summary>
+        public static List<string> UrlAclCommands(string list, int port) =>
+            Remote(list).Select(a => $"netsh http add urlacl url={Prefix(a, port)} user=\"{Environment.UserDomainName}\\{Environment.UserName}\"").ToList();
 
-        /// <summary>A firewall rule letting other machines reach the port (TCP, this port only).</summary>
-        public static string FirewallCommand(int port) =>
-            $"New-NetFirewallRule -DisplayName \"Playnite MCP Server\" -Direction Inbound -Protocol TCP -LocalPort {port} -Action Allow";
+        /// <summary>
+        /// A firewall rule letting other machines reach the port. For Tailscale addresses (100.64.0.0/10) it only admits the
+        /// tailnet; otherwise only private networks.
+        /// </summary>
+        public static string FirewallCommand(string list, int port)
+        {
+            var remote = Remote(list);
+            var tailnetOnly = remote.Count > 0 && remote.All(IsTailnet);
+            return $"New-NetFirewallRule -DisplayName \"Playnite MCP Server\" -Direction Inbound -Protocol TCP -LocalPort {port} -Action Allow " +
+                (tailnetOnly ? "-RemoteAddress 100.64.0.0/10" : "-Profile Private");
+        }
 
-        /// <summary>What to tell the user when the server could not start.</summary>
+        /// <summary>Tailscale's address range, 100.64.0.0/10 (carrier-grade NAT space).</summary>
+        public static bool IsTailnet(string address)
+        {
+            var normalized = Normalize(address);
+            if (normalized == null || normalized == All || normalized == Local)
+            {
+                return false;
+            }
+
+            var bytes = System.Net.IPAddress.Parse(normalized).GetAddressBytes();
+            return bytes[0] == 100 && (bytes[1] & 0xC0) == 64;
+        }
+
+        /// <summary>What to tell the user when the server could not listen on <paramref name="address"/>.</summary>
         public static string StartFailure(Exception error, string address, int port)
         {
             var listener = error as System.Net.HttpListenerException;
-            if (listener?.ErrorCode == 5 && !IsLocal(address))
+            var normalized = Normalize(address) ?? address;
+            if (listener?.ErrorCode == 5 && normalized == Local)
             {
-                return $"Windows refused to let Playnite listen on {Normalize(address)} port {port} (access denied). Run this once in an " +
-                    $"administrator terminal, then save the settings again: {UrlAclCommand(port)}";
+                // Without administrator rights 127.0.0.1 is always allowed, unless a reservation for this port claims it.
+                return $"Windows refused to let Playnite listen on 127.0.0.1 port {port} (access denied). A URL reservation for this port " +
+                    $"(see: netsh http show urlacl) may be in the way; remove it in an administrator terminal (netsh http delete urlacl url=http://+:{port}/) " +
+                    "or choose another port.";
+            }
+
+            if (listener?.ErrorCode == 5)
+            {
+                return $"Windows refused (access denied). Either its URL reservation is missing (run once in an administrator terminal: " +
+                    $"netsh http add urlacl url={Prefix(normalized, port)} user=\"{Environment.UserDomainName}\\{Environment.UserName}\"), " +
+                    $"or {normalized} is not an address of this PC right now (e.g. Tailscale is not connected or its address changed).";
             }
 
             if (listener?.ErrorCode == 1214 || listener?.ErrorCode == 87)
             {
-                return $"{Normalize(address)} is not an address of this PC right now (it may have changed, e.g. after a VPN renumbered it). " +
-                    "Check the listen address in the extension settings.";
+                return $"{normalized} is not an address of this PC right now (e.g. Tailscale is not connected or its address changed).";
             }
 
             if (listener?.ErrorCode == 32 || listener?.ErrorCode == 183)
@@ -122,10 +196,9 @@ namespace PlayniteMcp
                 return $"Port {port} is already in use by another program. Choose another port in the extension settings.";
             }
 
-            return $"Failed to start on {Normalize(address) ?? address} port {port}: {error.Message} Choose another port or listen address in the extension settings.";
+            return $"Failed to start on {normalized} port {port}: {error.Message} Choose another port or listen address in the extension settings.";
         }
     }
-
     /// <summary>
     /// Settings as written to config.json. Tokens are encrypted with DPAPI for the current Windows user, so
     /// other accounts that can read the ExtensionsData folder (such as sandbox accounts) cannot use them.
@@ -136,6 +209,7 @@ namespace PlayniteMcp
         public bool Enabled { get; set; } = true;
         public int Port { get; set; } = McpSettings.DefaultPort;
         public string ListenAddress { get; set; } = PlayniteMcp.ListenAddress.Local;
+        public bool AllowRemoteFullAccess { get; set; } = false;
         public bool AllowModifications { get; set; } = false;
         public bool AllowGameControl { get; set; } = false;
         public string DefaultSteamLibrary { get; set; }

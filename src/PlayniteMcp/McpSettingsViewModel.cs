@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Windows;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
@@ -15,6 +16,7 @@ namespace PlayniteMcp
         private bool enabled;
         private int port;
         private string listenAddress;
+        private bool allowRemoteFullAccess;
         private string token;
         private string readOnlyToken;
         private bool allowModifications;
@@ -47,21 +49,32 @@ namespace PlayniteMcp
         public int Port
         {
             get => port;
-            set => SetValue(ref port, value, nameof(Port), nameof(Endpoint), nameof(ClaudeCommand), nameof(ClaudeDesktopConfig), nameof(JsonConfig), nameof(UrlAclCommand), nameof(FirewallCommand));
+            set => SetValue(ref port, value, nameof(Port), nameof(Endpoint), nameof(ClaudeCommand), nameof(ClaudeDesktopConfig), nameof(JsonConfig), nameof(UrlAclCommand), nameof(FirewallCommand), nameof(RemoteEndpoints));
         }
 
         public string ListenAddress
         {
             get => listenAddress;
-            set => SetValue(ref listenAddress, value, nameof(ListenAddress), nameof(IsRemote), nameof(Endpoint), nameof(ClaudeCommand), nameof(ClaudeDesktopConfig), nameof(JsonConfig));
+            set => SetValue(ref listenAddress, value, nameof(ListenAddress), nameof(IsRemote), nameof(RemoteEndpoints), nameof(UrlAclCommand), nameof(FirewallCommand));
+        }
+
+        public bool AllowRemoteFullAccess
+        {
+            get => allowRemoteFullAccess;
+            set => SetValue(ref allowRemoteFullAccess, value);
         }
 
         /// <summary>Whether the chosen address lets other machines connect; the view then shows the setup commands and a warning.</summary>
-        public bool IsRemote => PlayniteMcp.ListenAddress.Normalize(ListenAddress) != null && !PlayniteMcp.ListenAddress.IsLocal(ListenAddress);
+        public bool IsRemote => PlayniteMcp.ListenAddress.NormalizeList(ListenAddress) != null && !PlayniteMcp.ListenAddress.IsLocal(ListenAddress);
 
-        public string UrlAclCommand => PlayniteMcp.ListenAddress.UrlAclCommand(Port);
+        /// <summary>The URLs other machines use, for the view.</summary>
+        public string RemoteEndpoints => string.Join("   ", PlayniteMcp.ListenAddress.Remote(PlayniteMcp.ListenAddress.NormalizeList(ListenAddress)).Select(a => a == PlayniteMcp.ListenAddress.All
+            ? $"http://<any address of this PC>:{Port}/mcp"
+            : $"http://{a}:{Port}/mcp"));
 
-        public string FirewallCommand => PlayniteMcp.ListenAddress.FirewallCommand(Port);
+        public string UrlAclCommand => string.Join(Environment.NewLine, PlayniteMcp.ListenAddress.UrlAclCommands(PlayniteMcp.ListenAddress.NormalizeList(ListenAddress), Port));
+
+        public string FirewallCommand => PlayniteMcp.ListenAddress.FirewallCommand(PlayniteMcp.ListenAddress.NormalizeList(ListenAddress), Port);
 
         public string Token
         {
@@ -159,7 +172,8 @@ namespace PlayniteMcp
             var settings = plugin.Settings.Clone();
             settings.Enabled = Enabled;
             settings.Port = Port;
-            settings.ListenAddress = PlayniteMcp.ListenAddress.Normalize(ListenAddress) ?? PlayniteMcp.ListenAddress.Local;
+            settings.ListenAddress = PlayniteMcp.ListenAddress.NormalizeList(ListenAddress) ?? PlayniteMcp.ListenAddress.Local;
+            settings.AllowRemoteFullAccess = AllowRemoteFullAccess;
             settings.Token = Token;
             settings.ReadOnlyToken = ReadOnlyToken;
             settings.AllowModifications = AllowModifications;
@@ -177,9 +191,9 @@ namespace PlayniteMcp
                 errors.Add("Port must be between 1024 and 65535.");
             }
 
-            if (PlayniteMcp.ListenAddress.Normalize(ListenAddress) == null)
+            if (PlayniteMcp.ListenAddress.NormalizeList(ListenAddress) == null)
             {
-                errors.Add("Listen address must be 127.0.0.1 (this PC only), an IPv4 address of this PC, or * for every network interface.");
+                errors.Add("Listen addresses must be IPv4 addresses of this PC (e.g. its Tailscale address), separated by commas, or * for every network interface. 127.0.0.1 is always included.");
             }
 
             if (string.IsNullOrWhiteSpace(Token))
@@ -214,6 +228,7 @@ namespace PlayniteMcp
             Enabled = settings.Enabled;
             Port = settings.Port;
             ListenAddress = settings.ListenAddress;
+            AllowRemoteFullAccess = settings.AllowRemoteFullAccess;
             Token = settings.Token;
             ReadOnlyToken = settings.ReadOnlyToken;
             AllowModifications = settings.AllowModifications;

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Windows.Controls;
 using Playnite.SDK;
 using Playnite.SDK.Events;
@@ -14,6 +15,7 @@ namespace PlayniteMcp
     {
         private static readonly ILogger logger = LogManager.GetLogger();
         private const string ServerErrorNotificationId = "PlayniteMcp_ServerError";
+        private const string ListenWarningNotificationId = "PlayniteMcp_ListenWarning";
 
         private McpHttpServer server;
         private WriteGate writeGate;
@@ -27,7 +29,14 @@ namespace PlayniteMcp
 
         internal McpSettings Settings { get; private set; }
 
-        internal string ServerStatus { get; private set; } = "Server not started yet.";
+        private string serverStatus = "Server not started yet.";
+
+        /// <summary>The running server describes itself (it can start listening on more addresses later); otherwise why it is not running.</summary>
+        internal string ServerStatus
+        {
+            get => server?.Status ?? serverStatus;
+            private set => serverStatus = value;
+        }
 
         public PlayniteMcpPlugin(IPlayniteAPI api) : base(api)
         {
@@ -55,7 +64,8 @@ namespace PlayniteMcp
                 Enabled = stored.Enabled,
                 Port = stored.Port,
                 // An address that is not valid any more falls back to this PC only, never to every interface.
-                ListenAddress = PlayniteMcp.ListenAddress.Normalize(stored.ListenAddress) ?? PlayniteMcp.ListenAddress.Local,
+                ListenAddress = PlayniteMcp.ListenAddress.NormalizeList(stored.ListenAddress) ?? PlayniteMcp.ListenAddress.Local,
+                AllowRemoteFullAccess = stored.AllowRemoteFullAccess,
                 AllowModifications = stored.AllowModifications,
                 AllowGameControl = stored.AllowGameControl,
                 DefaultSteamLibrary = string.IsNullOrWhiteSpace(stored.DefaultSteamLibrary) ? null : stored.DefaultSteamLibrary.Trim(),
@@ -103,6 +113,7 @@ namespace PlayniteMcp
                 Enabled = settings.Enabled,
                 Port = settings.Port,
                 ListenAddress = settings.ListenAddress,
+                AllowRemoteFullAccess = settings.AllowRemoteFullAccess,
                 AllowModifications = settings.AllowModifications,
                 AllowGameControl = settings.AllowGameControl,
                 DefaultSteamLibrary = settings.DefaultSteamLibrary,
@@ -239,12 +250,12 @@ namespace PlayniteMcp
 
             try
             {
-                server = new McpHttpServer(handler, Settings.Port, Settings.Token, Settings.ReadOnlyToken, listenAddress: Settings.ListenAddress);
+                server = new McpHttpServer(handler, Settings.Port, Settings.Token, Settings.ReadOnlyToken, listenAddress: Settings.ListenAddress, allowRemoteFullAccess: Settings.AllowRemoteFullAccess);
+                // Raised on a timer thread; notifications belong to the UI thread.
+                server.StateChanged += () => PlayniteApi.MainView?.UIDispatcher?.BeginInvoke(new Action(UpdateListenWarning));
                 server.Start();
-                ServerStatus = server.ListeningOn == PlayniteMcp.ListenAddress.Local
-                    ? $"Running at {server.Endpoint}"
-                    : $"Running at {server.Endpoint}, and reachable from other machines on {(server.ListeningOn == PlayniteMcp.ListenAddress.All ? "every network address of this PC" : server.ListeningOn)} port {Settings.Port}.";
-                logger.Info($"Playnite MCP server listening on {server.ListeningOn}:{Settings.Port}.");
+                logger.Info($"Playnite MCP server: {server.Status}");
+                UpdateListenWarning();
             }
             catch (Exception e)
             {
@@ -259,6 +270,23 @@ namespace PlayniteMcp
             }
         }
 
+        /// <summary>A notification while an address other machines use is not listening; removed once it is.</summary>
+        private void UpdateListenWarning()
+        {
+            var failures = server?.Failures;
+            if (failures == null || failures.Count == 0)
+            {
+                PlayniteApi.Notifications.Remove(ListenWarningNotificationId);
+                return;
+            }
+
+            PlayniteApi.Notifications.Add(new NotificationMessage(
+                ListenWarningNotificationId,
+                "Playnite MCP server works on this PC, but other machines cannot reach it yet. " +
+                    string.Join(" ", failures.Select(f => $"{f.Key}: {f.Value}")) + " It keeps trying every minute.",
+                NotificationType.Error));
+        }
+
         private void StopServer()
         {
             // Called on the UI thread, where queued writes also check the gate.
@@ -266,6 +294,7 @@ namespace PlayniteMcp
             writeGate = null;
             server?.Dispose();
             server = null;
+            PlayniteApi.Notifications.Remove(ListenWarningNotificationId);
         }
     }
 }
