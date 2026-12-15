@@ -235,7 +235,7 @@ namespace PlayniteMcp.Tests
 
             var three = playnite.Game("Three");
             var refused = Assert.Throws<McpToolException>(() => new SetFavoriteTool(playnite.Api, gate).Run("{'ids':['" + three.Id + "'],'favorite':true}"));
-            Assert.That(refused.Message, Is.EqualTo("This call could make up to 1 changes, but only 0 more changes are allowed in the next hour " +
+            Assert.That(refused.Message, Is.EqualTo("No more changes are allowed in the next hour " +
                 "(limit 3 per hour, set in the Playnite MCP Server settings). No changes were made."));
             Assert.That(three.Favorite, Is.False);
 

@@ -128,7 +128,19 @@ namespace PlayniteMcp.Tests
         public IEnumerable<T> Add(IEnumerable<MetadataProperty> properties) => throw new NotImplementedException();
         public IEnumerable<T> Add(List<string> names, Func<T, string, bool> comparer) => throw new NotImplementedException();
         public void Update(IEnumerable<T> updated) => throw new NotImplementedException();
-        public bool Remove(Guid id) => items.RemoveAll(i => i.Id == id) > 0;
+        /// <summary>When it returns true for an item, Remove throws as if deleting it failed.</summary>
+        public Func<T, bool> FailRemove { get; set; } = _ => false;
+
+        public bool Remove(Guid id)
+        {
+            var item = Get(id);
+            if (item != null && FailRemove(item))
+            {
+                throw new System.IO.IOException("Database locked");
+            }
+
+            return items.RemoveAll(i => i.Id == id) > 0;
+        }
         public bool Remove(T item) => throw new NotImplementedException();
         public bool Remove(IEnumerable<T> removed) => throw new NotImplementedException();
         public void Clear() => throw new NotImplementedException();
@@ -159,6 +171,21 @@ namespace PlayniteMcp.Tests
         public FakeCollection<Category> Categories { get; } = new FakeCollection<Category>(n => new Category(n));
         public FakeCollection<AgeRating> AgeRatings { get; } = new FakeCollection<AgeRating>(n => new AgeRating(n));
         public FakeCollection<Region> Regions { get; } = new FakeCollection<Region>(n => new Region(n));
+        public FakeCollection<Playnite.ImportExclusionItem> ImportExclusions { get; } = new FakeCollection<Playnite.ImportExclusionItem>();
+
+        /// <summary>Playnite's file storage: AddFile copies here, GetFullFilePath and RemoveFile resolve against it.</summary>
+        public string FilesDir { get; } = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "PlayniteMcpTests", "files-" + Guid.NewGuid().ToString("N"));
+        public List<string> RemovedFiles { get; } = new List<string>();
+
+        /// <summary>Adds a file for a game to the fake storage and returns its database path.</summary>
+        public string StoreFile(Guid gameId, byte[] content, string extension = ".png")
+        {
+            var databasePath = System.IO.Path.Combine(gameId.ToString(), Guid.NewGuid() + extension);
+            var full = System.IO.Path.Combine(FilesDir, databasePath);
+            System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(full));
+            System.IO.File.WriteAllBytes(full, content);
+            return databasePath;
+        }
         public ObservableCollection<NotificationMessage> Messages { get; } = new ObservableCollection<NotificationMessage>();
 
         /// <summary>How many buffered updates were opened, and how many are still open.</summary>
@@ -183,6 +210,15 @@ namespace PlayniteMcp.Tests
             db.Categories.Returns(Categories);
             db.AgeRatings.Returns(AgeRatings);
             db.Regions.Returns(Regions);
+            db.ImportExclusions.Returns(ImportExclusions);
+            db.AddFile(Arg.Any<string>(), Arg.Any<Guid>()).Returns(call =>
+                StoreFile(call.ArgAt<Guid>(1), System.IO.File.ReadAllBytes(call.ArgAt<string>(0)), System.IO.Path.GetExtension(call.ArgAt<string>(0))));
+            db.GetFullFilePath(Arg.Any<string>()).Returns(call => System.IO.Path.Combine(FilesDir, call.ArgAt<string>(0)));
+            db.When(d => d.RemoveFile(Arg.Any<string>())).Do(call =>
+            {
+                RemovedFiles.Add(call.ArgAt<string>(0));
+                System.IO.File.Delete(System.IO.Path.Combine(FilesDir, call.ArgAt<string>(0)));
+            });
             db.BufferedUpdate().Returns(_ =>
             {
                 BuffersOpened++;
@@ -206,7 +242,14 @@ namespace PlayniteMcp.Tests
             databaseReference.SetValue(null, db);
         }
 
-        public void Dispose() => databaseReference.SetValue(null, null);
+        public void Dispose()
+        {
+            databaseReference.SetValue(null, null);
+            if (System.IO.Directory.Exists(FilesDir))
+            {
+                System.IO.Directory.Delete(FilesDir, true);
+            }
+        }
 
         public Game Game(string name, Action<Game> setup = null)
         {

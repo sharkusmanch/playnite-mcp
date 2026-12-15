@@ -115,9 +115,10 @@ namespace PlayniteMcp.Tests
             Assert.That(tools.Select(t => (string)t["name"]), Is.EqualTo(new[]
             {
                 "get_library_stats", "get_library_health", "search_games", "get_game", "list_values", "get_recently_played", "get_most_played",
-                "set_completion_status", "add_tags", "remove_tags", "set_favorite", "set_hidden", "set_user_score", "append_note"
+                "set_completion_status", "add_tags", "remove_tags", "set_favorite", "set_hidden", "set_user_score", "append_note",
+                "update_game_metadata", "set_game_image", "remove_games"
             }));
-            Assert.That(tools.Count(t => ((string)t["description"]).StartsWith("[Disabled")), Is.EqualTo(writes ? 0 : 7));
+            Assert.That(tools.Count(t => ((string)t["description"]).StartsWith("[Disabled")), Is.EqualTo(writes ? 0 : 10));
         }
 
         [Test]
@@ -302,7 +303,7 @@ namespace PlayniteMcp.Tests
 
             Assert.That((string)Rpc(port, "ro", "{\"id\":1,\"method\":\"initialize\"}")["result"]["instructions"], Does.EndWith("write tools will refuse to run."));
             var tools = Rpc(port, "ro", "{\"id\":1,\"method\":\"tools/list\"}")["result"]["tools"];
-            Assert.That(tools.Count(t => ((string)t["description"]).StartsWith("[Disabled: this connection uses the read-only access token.]")), Is.EqualTo(7));
+            Assert.That(tools.Count(t => ((string)t["description"]).StartsWith("[Disabled: this connection uses the read-only access token.]")), Is.EqualTo(10));
             Assert.That((bool)Rpc(port, "ro", "{\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"get_library_stats\"}}")["result"]["isError"], Is.False);
 
             var refused = Rpc(port, "ro", call)["result"];
@@ -371,11 +372,11 @@ namespace PlayniteMcp.Tests
             var call = "{\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"set_favorite\",\"arguments\":{\"ids\":[\"" + game.Id + "\"],\"favorite\":%V%}}}";
             Assert.That((bool)Rpc(port, "tok", call.Replace("%V%", "true"))["result"]["isError"], Is.False);
             var refused = Rpc(port, "tok", call.Replace("%V%", "false"))["result"];
-            Assert.That((string)refused["content"][0]["text"], Does.StartWith("This call could make up to 1 changes, but only 0 more"));
+            Assert.That((string)refused["content"][0]["text"], Does.StartWith("No more changes are allowed in the next hour (limit 1 per hour"));
 
             // Restarting the server (saving settings) must not reset the hourly budget.
             settings.EndEdit();
-            Assert.That((string)Rpc(port, "tok", call.Replace("%V%", "false"))["result"]["content"][0]["text"], Does.StartWith("This call could make up to 1 changes"));
+            Assert.That((string)Rpc(port, "tok", call.Replace("%V%", "false"))["result"]["content"][0]["text"], Does.StartWith("No more changes are allowed in the next hour"));
 
             var journal = File.ReadAllLines(Path.Combine(data.Path, @"91541e68-421b-45d8-9e16-aa33d1ff269b\changes.jsonl"));
             Assert.That(journal, Has.Length.EqualTo(1));

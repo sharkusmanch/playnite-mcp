@@ -37,8 +37,94 @@ namespace PlayniteMcp.Tools
         public abstract string Name { get; }
         public abstract string Description { get; }
 
-        /// <summary>Tool-specific argument properties (besides 'ids'), all required.</summary>
+        /// <summary>Tool-specific argument properties (besides 'ids').</summary>
         protected abstract JObject Properties { get; }
+
+        /// <summary>Which of <see cref="Properties"/> are required; all of them unless a tool says otherwise.</summary>
+        protected virtual IEnumerable<string> RequiredProperties => Properties.Properties().Select(p => p.Name);
+
+        /// <summary>Most game ids one call may change.</summary>
+        protected virtual int MaxIdsPerCall => MaxIds;
+
+        /// <summary>
+        /// Runs on the request thread before anything is checked on the UI thread, for slow work such as downloading a
+        /// file. What it returns is available as <see cref="Preloaded"/> during the call and is passed to
+        /// <see cref="ReleasePreload"/> afterwards, even if the call fails.
+        /// </summary>
+        protected virtual object Preload(JObject args) => null;
+
+        protected virtual void ReleasePreload(object preloaded) { }
+
+        /// <summary>The value <see cref="Preload"/> returned for the current call. Only valid on the UI thread during a call.</summary>
+        protected object Preloaded { get; private set; }
+
+        /// <summary>Where copies of files are kept before a change replaces or deletes them; null when not configured.</summary>
+        protected string BackupDirectory => gate.BackupDirectory;
+
+        private class CreatedItem
+        {
+            public string Kind;
+            public Guid Id;
+            public string Name;
+            public Action Remove;
+        }
+
+        // Per-call state; calls never overlap because they all run on Playnite's UI thread.
+        private List<CreatedItem> createdItems = new List<CreatedItem>();
+
+        /// <summary>
+        /// Finds a value (tag, genre, company, ...) by name, case-insensitively, or creates it. Created values count as
+        /// changes, are journalled, and are removed again if no game could be saved. Count planned creations in
+        /// <see cref="PlannedExtraChanges"/>.
+        /// </summary>
+        protected Guid GetOrCreate<T>(IItemCollection<T> items, string kind, string name) where T : DatabaseObject
+        {
+            // An exact match wins over one differing only in case, so names from the journal map back to the same value.
+            var existing = items.FirstOrDefault(i => string.Equals(i.Name, name, StringComparison.Ordinal))
+                ?? items.FirstOrDefault(i => string.Equals(i.Name, name, StringComparison.OrdinalIgnoreCase));
+            if (existing != null)
+            {
+                return existing.Id;
+            }
+
+            var item = items.Add(name, (i, n) => string.Equals(i.Name, n, StringComparison.OrdinalIgnoreCase));
+            createdItems.Add(new CreatedItem { Kind = kind, Id = item.Id, Name = item.Name, Remove = () => items.Remove(item.Id) });
+            return item.Id;
+        }
+
+        /// <summary>Names from the request that don't exist in a collection yet.</summary>
+        protected static int CountMissing<T>(IItemCollection<T> items, IEnumerable<string> names) where T : DatabaseObject
+        {
+            var existing = new HashSet<string>(LibraryIndex.Snapshot(items).Select(i => i.Name).Where(n => n != null), StringComparer.OrdinalIgnoreCase);
+            return names.Distinct(StringComparer.OrdinalIgnoreCase).Count(n => !existing.Contains(n));
+        }
+
+        private int FinishCreated(int updatedCount, List<JObject> journal)
+        {
+            var items = createdItems;
+            createdItems = new List<CreatedItem>();
+            if (items.Count == 0)
+            {
+                return 0;
+            }
+
+            if (updatedCount == 0)
+            {
+                // Every game failed to save: don't leave values behind that no game has.
+                foreach (var item in items)
+                {
+                    item.Remove();
+                }
+
+                return 0;
+            }
+
+            journal.AddRange(items.Select(i => JournalEntry(new JObject
+            {
+                ["created_" + i.Kind] = new JObject { ["id"] = i.Id.ToString(), ["name"] = i.Name }
+            })));
+            return items.Count;
+        }
 
         /// <summary>
         /// Validates the arguments and returns the change to apply to one game,
@@ -86,7 +172,9 @@ namespace PlayniteMcp.Tools
                         {
                             ["type"] = "array",
                             ["items"] = new JObject { ["type"] = "string" },
-                            ["description"] = $"Ids of the games to change (from search_games), up to {MaxIds}."
+                            ["description"] = MaxIdsPerCall == 1
+                                ? "Id of the game to change (from search_games), as a one-element array."
+                                : $"Ids of the games to change (from search_games), up to {MaxIdsPerCall}."
                         }
                     };
                     properties.Merge(Properties);
@@ -95,7 +183,7 @@ namespace PlayniteMcp.Tools
                     {
                         ["type"] = "object",
                         ["properties"] = properties,
-                        ["required"] = new JArray(properties.Properties().Select(p => p.Name))
+                        ["required"] = new JArray(new[] { "ids" }.Concat(RequiredProperties))
                     };
                 }
 
@@ -106,24 +194,51 @@ namespace PlayniteMcp.Tools
         public object Execute(JObject arguments)
         {
             var ids = Args.StringList(arguments, "ids") ?? throw new McpToolException("'ids' is required.");
-            if (ids.Count > MaxIds)
+            if (ids.Count > MaxIdsPerCall)
             {
-                throw new McpToolException($"At most {MaxIds} ids per call.");
+                throw new McpToolException(MaxIdsPerCall == 1 ? "This tool changes one game per call." : $"At most {MaxIdsPerCall} ids per call.");
+            }
+
+            // Checked again on the UI thread; this only keeps slow preparation (downloads) from running when no change
+            // could be made anyway.
+            if (!gate.IsOpen)
+            {
+                throw new McpToolException(GateClosedMessage);
+            }
+
+            if (gate.Budget.Remaining <= 0)
+            {
+                throw new McpToolException(
+                    $"No more changes are allowed in the next hour (limit {gate.Budget.MaxChangesPerHour} per hour, set in the Playnite MCP Server settings). No changes were made.");
             }
 
             JObject result = null;
             Exception error = null;
-            Api.MainView.UIDispatcher.Invoke(() =>
+            var preloaded = Preload(arguments);
+            try
             {
-                try
+                Api.MainView.UIDispatcher.Invoke(() =>
                 {
-                    result = Apply(arguments, ids);
-                }
-                catch (Exception e)
-                {
-                    error = e;
-                }
-            });
+                    try
+                    {
+                        Preloaded = preloaded;
+                        result = Apply(arguments, ids);
+                    }
+                    catch (Exception e)
+                    {
+                        error = e;
+                    }
+                    finally
+                    {
+                        Preloaded = null;
+                        createdItems = new List<CreatedItem>();
+                    }
+                });
+            }
+            finally
+            {
+                ReleasePreload(preloaded);
+            }
 
             if (error != null)
             {
@@ -142,6 +257,7 @@ namespace PlayniteMcp.Tools
             }
 
             PlannedExtraChanges = 0;
+            createdItems = new List<CreatedItem>();
             var change = Prepare(arguments, new LibraryIndex(Api.Database));
 
             // Ids are compared as GUIDs, so the same game written in another case or format is changed once.
@@ -216,7 +332,7 @@ namespace PlayniteMcp.Tools
                     }));
                 }
 
-                extra = Finished(updated.Count, journal);
+                extra = FinishCreated(updated.Count, journal) + Finished(updated.Count, journal);
             }
             finally
             {

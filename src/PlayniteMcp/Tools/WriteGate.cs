@@ -93,10 +93,13 @@ namespace PlayniteMcp.Tools
                 {
                     try
                     {
-                        var value = (string)JObject.Parse(line)["time"];
+                        var entry = JObject.Parse(line);
+                        var value = (string)entry["time"];
                         if (DateTime.TryParse(value, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var time) && time > since)
                         {
-                            times.Add(time);
+                            // A line stands for one change unless it says otherwise (a removal with an import exclusion).
+                            var changes = entry["changes"]?.Type == JTokenType.Integer ? Math.Max(1, (int)entry["changes"]) : 1;
+                            times.AddRange(Enumerable.Repeat(time, changes));
                         }
                     }
                     catch (JsonException)
@@ -143,6 +146,9 @@ namespace PlayniteMcp.Tools
         public static WriteGate Unrestricted() => new WriteGate(new ChangeBudget(0), null);
 
         public ChangeBudget Budget { get; }
+
+        /// <summary>Folder for copies of files a change replaces or deletes, next to the journal; null without a journal.</summary>
+        public string BackupDirectory => journalPath == null ? null : Path.Combine(Path.GetDirectoryName(journalPath), "backups");
 
         public bool IsOpen => open;
 

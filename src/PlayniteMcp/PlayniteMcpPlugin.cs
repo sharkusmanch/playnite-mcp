@@ -159,7 +159,10 @@ namespace PlayniteMcp
                 new SetFavoriteTool(PlayniteApi, gate),
                 new SetHiddenTool(PlayniteApi, gate),
                 new SetUserScoreTool(PlayniteApi, gate),
-                new AppendNoteTool(PlayniteApi, gate)
+                new AppendNoteTool(PlayniteApi, gate),
+                new UpdateGameMetadataTool(PlayniteApi, gate),
+                new SetGameImageTool(PlayniteApi, gate),
+                new RemoveGamesTool(PlayniteApi, gate)
             };
 
             var instructions = "Access to the user's Playnite game library. Use search_games with filters and paging; " +

@@ -48,9 +48,6 @@ namespace PlayniteMcp.Tools
         public const int MaxTags = 20;
         public const int MaxTagLength = 100;
 
-        // Per-call state; calls never overlap because they all run on Playnite's UI thread.
-        private List<Tag> created;
-
         public AddTagsTool(IPlayniteAPI api, WriteGate gate = null) : base(api, gate) { }
 
         protected override JToken ValueOf(Game game) => Ids(game.TagIds);
@@ -79,31 +76,15 @@ namespace PlayniteMcp.Tools
                 throw new McpToolException($"Tag names can be at most {MaxTagLength} characters.");
             }
 
-            var existing = new HashSet<string>(index.NameMap(ValueField.Tags).Values.Where(v => v != null), StringComparer.OrdinalIgnoreCase);
-            PlannedExtraChanges = names.Count(n => !existing.Contains(n));
-            created = new List<Tag>();
+            PlannedExtraChanges = CountMissing(Api.Database.Tags, names);
 
-            // Tags are created on first use, and removed again in Finished if no game ended up with them.
+            // Tags are created on first use, and removed again if no game ended up with them.
             List<Guid> tagIds = null;
             return game =>
             {
                 if (tagIds == null)
                 {
-                    tagIds = new List<Guid>();
-                    foreach (var name in names)
-                    {
-                        var isNew = !existing.Contains(name);
-                        var tag = Api.Database.Tags.Add(name, (t, n) => string.Equals(t.Name, n, StringComparison.OrdinalIgnoreCase));
-                        if (isNew)
-                        {
-                            created.Add(tag);
-                            existing.Add(name);
-                        }
-
-                        tagIds.Add(tag.Id);
-                    }
-
-                    tagIds = tagIds.Distinct().ToList();
+                    tagIds = names.Select(name => GetOrCreate(Api.Database.Tags, "tag", name)).Distinct().ToList();
                 }
 
                 var missing = tagIds.Where(id => game.TagIds?.Contains(id) != true).ToList();
@@ -116,32 +97,7 @@ namespace PlayniteMcp.Tools
                 return true;
             };
         }
-
-        protected override int Finished(int updatedCount, List<JObject> journal)
-        {
-            var tags = created;
-            created = null;
-            if (tags == null || tags.Count == 0)
-            {
-                return 0;
-            }
-
-            if (updatedCount == 0)
-            {
-                // Every game failed to save: don't leave tags behind that no game has.
-                foreach (var tag in tags)
-                {
-                    Api.Database.Tags.Remove(tag.Id);
-                }
-
-                return 0;
-            }
-
-            journal.AddRange(tags.Select(t => JournalEntry(new JObject { ["created_tag"] = new JObject { ["id"] = t.Id.ToString(), ["name"] = t.Name } })));
-            return tags.Count;
-        }
     }
-
     public class RemoveTagsTool : WriteTool
     {
         public RemoveTagsTool(IPlayniteAPI api, WriteGate gate = null) : base(api, gate) { }

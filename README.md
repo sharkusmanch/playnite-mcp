@@ -105,11 +105,12 @@ Add an MCP server of type *Streamable HTTP* with the URL `http://127.0.0.1:39821
 
 ### Write (require *Allow modifications*)
 
-Each write tool takes up to 200 game ids and reports which games were updated, unchanged, failed to save or not found. A game that fails to save keeps its previous values.
+Most write tools take up to 200 game ids (`set_game_image` one, `remove_games` ten) and report which games were updated, unchanged, failed to save or not found. A game that fails to save keeps its previous values.
 
 - **Change limit:** at most 500 game changes per rolling hour by default (*Most game changes per hour* in the settings; 0 means no limit). A call that could go over the limit is refused before anything changes.
 - **Change journal:** every change is appended to `changes.jsonl` in the extension's data folder (`%APPDATA%\Playnite\ExtensionsData\91541e68-421b-45d8-9e16-aa33d1ff269b`), with the tool, game, time and the old and new value, so changes can be undone by hand. Above 5 MB it moves to `changes.1.jsonl`.
 - Turning *Allow modifications* off also stops writes that were already waiting to run.
+- **Backups:** Playnite deletes an image when it is replaced and a game's images when it is removed. Before that, `set_game_image` and `remove_games` copy the files, and the game's stored data for a removal, to `backups\<game id>\` next to the journal; the journal and the tool result name the copies. A replaced image can be restored by passing its copy to `set_game_image`; a removed game has to be re-added by hand from its `game.json` for now. Backups are never deleted automatically.
 
 | Tool | Description |
 |---|---|
@@ -118,6 +119,9 @@ Each write tool takes up to 200 game ids and reports which games were updated, u
 | `set_favorite` / `set_hidden` | Mark or unmark games as favorite or hidden. |
 | `set_user_score` | Set your own score (0-100) or clear it. |
 | `append_note` | Add text to a game's notes, keeping the existing notes. |
+| `update_game_metadata` | Change name, sort name, description, release date, community and critic score, links, developers, publishers, genres, categories, features, series, platforms, age ratings and regions. Only the fields given change; list fields replace the whole list and missing values are created. Name, sort name, description and links are set one game per call. New links must be web or store links (http, https, steam, ...), because Playnite opens links when clicked; other links a game already has are kept. The journal's `before` value is in the same shape as the arguments, so passing it back undoes the change. |
+| `set_game_image` | Set or remove the cover, background or icon of one game, from an http(s) URL or a full local path (PNG, JPEG, GIF, BMP, WebP or ICO, up to 20 MB). Addresses of this PC (loopback and its own LAN, VPN and tailnet addresses), link-local and unique-local addresses are refused, also after redirects; network (UNC) paths are refused. |
+| `remove_games` | Remove up to 10 games. Refused if any is installed or running. Can add library games to Playnite's import exclusions so the next library update does not bring them back. |
 
 ## Privacy and security
 
