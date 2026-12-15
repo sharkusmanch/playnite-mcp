@@ -26,12 +26,61 @@ namespace PlayniteMcp
         {
             Properties = new GenericPluginProperties { HasSettings = true };
 
-            Settings = LoadPluginSettings<McpSettings>() ?? new McpSettings();
-            if (string.IsNullOrEmpty(Settings.Token))
+            var stored = LoadPluginSettings<StoredSettings>();
+            Settings = FromStored(stored ?? new StoredSettings(), out var changed);
+            if (stored == null || changed)
             {
-                Settings.Token = McpSettings.GenerateToken();
-                SavePluginSettings(Settings);
+                Save(Settings);
             }
+        }
+
+        /// <summary>
+        /// Decrypts the stored tokens. Sets <paramref name="changed"/> when the file must be rewritten: a plain-text
+        /// token from an earlier version was found, or a token was missing or could not be decrypted (for example
+        /// after the file was copied to another user or PC) and a new one was generated.
+        /// </summary>
+        private static McpSettings FromStored(StoredSettings stored, out bool changed)
+        {
+            changed = !string.IsNullOrEmpty(stored.Token);
+            var settings = new McpSettings
+            {
+                Enabled = stored.Enabled,
+                Port = stored.Port,
+                AllowModifications = stored.AllowModifications,
+                Token = TokenProtection.Unprotect(stored.ProtectedToken) ?? stored.Token,
+                ReadOnlyToken = TokenProtection.Unprotect(stored.ProtectedReadOnlyToken)
+            };
+
+            if (string.IsNullOrEmpty(settings.Token))
+            {
+                if (!string.IsNullOrEmpty(stored.ProtectedToken))
+                {
+                    logger.Warn("The stored MCP access token could not be decrypted for this Windows user; generated a new one.");
+                }
+
+                settings.Token = McpSettings.GenerateToken();
+                changed = true;
+            }
+
+            if (string.IsNullOrEmpty(settings.ReadOnlyToken))
+            {
+                settings.ReadOnlyToken = McpSettings.GenerateToken();
+                changed = true;
+            }
+
+            return settings;
+        }
+
+        private void Save(McpSettings settings)
+        {
+            SavePluginSettings(new StoredSettings
+            {
+                Enabled = settings.Enabled,
+                Port = settings.Port,
+                AllowModifications = settings.AllowModifications,
+                ProtectedToken = TokenProtection.Protect(settings.Token),
+                ProtectedReadOnlyToken = TokenProtection.Protect(settings.ReadOnlyToken)
+            });
         }
 
         public override void OnApplicationStarted(OnApplicationStartedEventArgs args)
@@ -57,7 +106,7 @@ namespace PlayniteMcp
         internal void ApplySettings(McpSettings settings)
         {
             Settings = settings;
-            SavePluginSettings(settings);
+            Save(settings);
             StopServer();
             StartServer();
         }
@@ -108,7 +157,7 @@ namespace PlayniteMcp
 
             try
             {
-                server = new McpHttpServer(handler, Settings.Port, Settings.Token);
+                server = new McpHttpServer(handler, Settings.Port, Settings.Token, Settings.ReadOnlyToken);
                 server.Start();
                 ServerStatus = $"Running at {server.Endpoint}";
                 logger.Info($"Playnite MCP server listening on {server.Endpoint}");

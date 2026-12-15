@@ -20,7 +20,7 @@ Ask things like:
 
 - **Live access:** the assistant queries Playnite's database directly, so answers always reflect your current library.
 - **Built for large libraries:** search supports filters, sorting and paging and returns compact rows, so thousands of games don't flood the assistant's context.
-- **Local and authenticated:** the server listens on `127.0.0.1` only and requires an access token.
+- **Local and authenticated:** the server listens on `127.0.0.1` only and requires an access token. A separate read-only token gives clients the read tools and nothing else.
 - **Read-only by default:** write tools exist but refuse to run until you enable *Allow modifications*. While writes are off, the assistant tells you how to turn them on instead of claiming it can't do it.
 
 ## Similar projects
@@ -117,10 +117,13 @@ Each write tool takes up to 200 game ids and reports which games were updated, u
 
 ## Privacy and security
 
-- The server only accepts connections from this computer (`127.0.0.1`). Every request needs the access token, and requests from web pages on other origins are rejected.
+- The server only accepts connections from this computer (`127.0.0.1`). Every request needs an access token, and requests from web pages on other origins are rejected.
+- There are two tokens. The **full-access token** can use write tools when *Allow modifications* is on. The **read-only token** can never use them; give it to any client that only needs to read.
+- Tokens are stored in `config.json` encrypted with Windows DPAPI for your account, so other Windows accounts can't read them. Programs running under your own account still can. If the file is copied to another account or PC, the tokens can't be decrypted there and new ones are generated.
+- Requests are limited to 256 KiB and 8 at a time, JSON-RPC batches are refused, and clients that send too slowly are disconnected after 10 seconds.
 - **The assistant decides what it reads, and with a cloud model that data is sent to the model provider.** That can include game names, playtime, notes and other library data. Use a local model (LM Studio, Ollama with Open WebUI, ...) if you want everything to stay on your machine.
 - `get_library_health` reads Playnite's `extensions.log` and, unless called with `check_updates: false`, asks the Playnite add-on database (`api.playnite.link`) for the latest version of each installed add-on, the same request Playnite makes for its own update check. Results are cached for 6 hours.
-- If the token leaks, click *Regenerate* in the settings, save, and update your clients.
+- If a token leaks, click its *Regenerate* button in the settings, save, and update your clients.
 
 ## Troubleshooting
 

@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Windows;
 using Newtonsoft.Json;
@@ -14,6 +15,7 @@ namespace PlayniteMcp
         private bool enabled;
         private int port;
         private string token;
+        private string readOnlyToken;
         private bool allowModifications;
 
         public McpSettingsViewModel(PlayniteMcpPlugin plugin)
@@ -26,6 +28,8 @@ namespace PlayniteMcp
             CopyClaudeDesktopConfigCommand = new RelayCommand(() => Copy(ClaudeDesktopConfig));
             CopyJsonConfigCommand = new RelayCommand(() => Copy(JsonConfig));
             RegenerateTokenCommand = new RelayCommand(() => Token = McpSettings.GenerateToken());
+            CopyReadOnlyTokenCommand = new RelayCommand(() => Copy(ReadOnlyToken));
+            RegenerateReadOnlyTokenCommand = new RelayCommand(() => ReadOnlyToken = McpSettings.GenerateToken());
         }
 
         public bool Enabled
@@ -44,6 +48,12 @@ namespace PlayniteMcp
         {
             get => token;
             set => SetValue(ref token, value, nameof(Token), nameof(ClaudeCommand), nameof(ClaudeDesktopConfig), nameof(JsonConfig));
+        }
+
+        public string ReadOnlyToken
+        {
+            get => readOnlyToken;
+            set => SetValue(ref readOnlyToken, value);
         }
 
         public bool AllowModifications
@@ -91,6 +101,8 @@ namespace PlayniteMcp
         public RelayCommand CopyClaudeDesktopConfigCommand { get; }
         public RelayCommand CopyJsonConfigCommand { get; }
         public RelayCommand RegenerateTokenCommand { get; }
+        public RelayCommand CopyReadOnlyTokenCommand { get; }
+        public RelayCommand RegenerateReadOnlyTokenCommand { get; }
 
         public void BeginEdit()
         {
@@ -109,6 +121,7 @@ namespace PlayniteMcp
             settings.Enabled = Enabled;
             settings.Port = Port;
             settings.Token = Token;
+            settings.ReadOnlyToken = ReadOnlyToken;
             settings.AllowModifications = AllowModifications;
             plugin.ApplySettings(settings);
         }
@@ -126,6 +139,15 @@ namespace PlayniteMcp
                 errors.Add("Access token must not be empty.");
             }
 
+            if (string.IsNullOrWhiteSpace(ReadOnlyToken))
+            {
+                errors.Add("Read-only access token must not be empty.");
+            }
+            else if (string.Equals(ReadOnlyToken?.Trim(), Token?.Trim(), StringComparison.Ordinal))
+            {
+                errors.Add("The read-only token must differ from the full-access token.");
+            }
+
             return errors.Count == 0;
         }
 
@@ -134,6 +156,7 @@ namespace PlayniteMcp
             Enabled = settings.Enabled;
             Port = settings.Port;
             Token = settings.Token;
+            ReadOnlyToken = settings.ReadOnlyToken;
             AllowModifications = settings.AllowModifications;
         }
 

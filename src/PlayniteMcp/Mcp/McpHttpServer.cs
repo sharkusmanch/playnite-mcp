@@ -31,19 +31,21 @@ namespace PlayniteMcp.Mcp
         private readonly McpHandler handler;
         private readonly int port;
         private readonly byte[] tokenBytes;
+        private readonly byte[] readOnlyTokenBytes;
         private readonly int maxBodyBytes;
         private readonly SemaphoreSlim slots;
         private HttpListener listener;
 
         public string Endpoint => $"http://127.0.0.1:{port}/mcp";
 
-        public McpHttpServer(McpHandler handler, int port, string token,
+        public McpHttpServer(McpHandler handler, int port, string token, string readOnlyToken = null,
             int maxBodyBytes = DefaultMaxBodyBytes, int maxConcurrentRequests = DefaultMaxConcurrentRequests)
         {
             this.handler = handler;
             this.port = port;
             // The supplied token is trimmed in IsAuthorized, so trim the configured one the same way.
             tokenBytes = Encoding.UTF8.GetBytes((token ?? string.Empty).Trim());
+            readOnlyTokenBytes = string.IsNullOrWhiteSpace(readOnlyToken) ? null : Encoding.UTF8.GetBytes(readOnlyToken.Trim());
             this.maxBodyBytes = maxBodyBytes;
             slots = new SemaphoreSlim(maxConcurrentRequests, maxConcurrentRequests);
         }
@@ -151,7 +153,8 @@ namespace PlayniteMcp.Mcp
                     return;
                 }
 
-                if (!IsAuthorized(request.Headers["Authorization"]))
+                var access = Authorize(request.Headers["Authorization"]);
+                if (access == Access.None)
                 {
                     response.AddHeader("WWW-Authenticate", "Bearer");
                     WriteStatus(response, 401);
@@ -205,7 +208,7 @@ namespace PlayniteMcp.Mcp
                     return;
                 }
 
-                var reply = handler.Handle(single);
+                var reply = handler.Handle(single, canWrite: access == Access.Full);
 
                 if (reply == null)
                 {
@@ -271,16 +274,26 @@ namespace PlayniteMcp.Mcp
             }
         }
 
-        private bool IsAuthorized(string header)
+        private enum Access
+        {
+            None,
+            ReadOnly,
+            Full
+        }
+
+        private Access Authorize(string header)
         {
             const string prefix = "Bearer ";
             if (header == null || !header.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
             {
-                return false;
+                return Access.None;
             }
 
             var supplied = Encoding.UTF8.GetBytes(header.Substring(prefix.Length).Trim());
-            return FixedTimeEquals(supplied, tokenBytes);
+            // Compare against both tokens every time so timing doesn't reveal which one nearly matched.
+            var full = tokenBytes.Length > 0 && FixedTimeEquals(supplied, tokenBytes);
+            var readOnly = readOnlyTokenBytes != null && FixedTimeEquals(supplied, readOnlyTokenBytes);
+            return full ? Access.Full : readOnly ? Access.ReadOnly : Access.None;
         }
 
         private static bool FixedTimeEquals(byte[] a, byte[] b)

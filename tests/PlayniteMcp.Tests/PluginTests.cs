@@ -34,7 +34,7 @@ namespace PlayniteMcp.Tests
         {
             var serializer = Substitute.For<IDataSerializer>();
             serializer.ToJson(Arg.Any<object>(), Arg.Any<bool>()).Returns(c => JsonConvert.SerializeObject(c.ArgAt<object>(0)));
-            serializer.FromJsonFile<McpSettings>(Arg.Any<string>()).Returns(c => JsonConvert.DeserializeObject<McpSettings>(File.ReadAllText(c.ArgAt<string>(0))));
+            serializer.FromJsonFile<StoredSettings>(Arg.Any<string>()).Returns(c => JsonConvert.DeserializeObject<StoredSettings>(File.ReadAllText(c.ArgAt<string>(0))));
             initSerialization.Invoke(null, new object[] { serializer });
 
             playnite = new FakePlaynite();
@@ -53,11 +53,17 @@ namespace PlayniteMcp.Tests
             initSerialization.Invoke(null, new object[] { null });
         }
 
-        private McpSettings Saved() => JsonConvert.DeserializeObject<McpSettings>(File.ReadAllText(Path.Combine(data.Path, ConfigPath)));
+        private string SavedText() => File.ReadAllText(Path.Combine(data.Path, ConfigPath));
+
+        private StoredSettings Saved() => JsonConvert.DeserializeObject<StoredSettings>(SavedText());
+
+        private string SavedToken() => TokenProtection.Unprotect(Saved().ProtectedToken);
+
+        private string SavedReadOnlyToken() => TokenProtection.Unprotect(Saved().ProtectedReadOnlyToken);
 
         private void Load(bool enabled = true, bool writes = false)
         {
-            data.Write(ConfigPath, JsonConvert.SerializeObject(new McpSettings { Enabled = enabled, Port = port, Token = "tok", AllowModifications = writes }));
+            data.Write(ConfigPath, JsonConvert.SerializeObject(new StoredSettings { Enabled = enabled, Port = port, ProtectedToken = TokenProtection.Protect("tok"), ProtectedReadOnlyToken = TokenProtection.Protect("ro"), AllowModifications = writes }));
             plugin = new PlayniteMcpPlugin(playnite.Api);
         }
 
@@ -75,19 +81,22 @@ namespace PlayniteMcp.Tests
         {
             plugin = new PlayniteMcpPlugin(playnite.Api);
             var saved = Saved();
-            Assert.That(saved.Token, Does.Match("^[A-Za-z0-9_-]{43}$"));
+            Assert.That(saved.Token, Is.Null);
+            Assert.That(SavedToken(), Does.Match("^[A-Za-z0-9_-]{43}$"));
+            Assert.That(SavedReadOnlyToken(), Does.Match("^[A-Za-z0-9_-]{43}$").And.Not.EqualTo(SavedToken()));
+            Assert.That(SavedText(), Does.Not.Contain(SavedToken()).And.Not.Contain(SavedReadOnlyToken()));
             Assert.That(saved.Enabled, Is.True);
             Assert.That(saved.Port, Is.EqualTo(39821));
             Assert.That(saved.AllowModifications, Is.False);
-            Assert.That(McpSettings.GenerateToken(), Is.Not.EqualTo(saved.Token));
+            Assert.That(McpSettings.GenerateToken(), Is.Not.EqualTo(SavedToken()));
         }
 
         [Test]
         public void LaterRuns_KeepTheSavedToken()
         {
             Load();
-            Assert.That(ViewModel().Token, Is.EqualTo("tok"));
-            Assert.That(Saved().Token, Is.EqualTo("tok"));
+            Assert.That((ViewModel().Token, ViewModel().ReadOnlyToken), Is.EqualTo(("tok", "ro")));
+            Assert.That((SavedToken(), SavedReadOnlyToken()), Is.EqualTo(("tok", "ro")));
         }
 
         [TestCase(false)]
@@ -178,10 +187,10 @@ namespace PlayniteMcp.Tests
             settings.RegenerateTokenCommand.Execute(null);
             var token = settings.Token;
             Assert.That(token, Does.Match("^[A-Za-z0-9_-]{43}$"));
-            Assert.That(Saved().Token, Is.EqualTo("tok"), "not saved before EndEdit");
+            Assert.That(SavedToken(), Is.EqualTo("tok"), "not saved before EndEdit");
 
             settings.EndEdit();
-            Assert.That(Saved().Token, Is.EqualTo(token));
+            Assert.That(SavedToken(), Is.EqualTo(token));
             Rpc(port, token, "{\"id\":1,\"method\":\"ping\"}");
             Assert.That((int)Http.Send($"http://127.0.0.1:{port}/mcp", HttpMethod.Post, "{}", ("Authorization", "Bearer tok")).StatusCode, Is.EqualTo(401));
         }
@@ -220,6 +229,7 @@ namespace PlayniteMcp.Tests
         [TestCase(65536, "t", "Port must be between 1024 and 65535.")]
         [TestCase(5000, " ", "Access token must not be empty.")]
         [TestCase(0, "", "Port must be between 1024 and 65535.|Access token must not be empty.")]
+        [TestCase(5000, " ro ", "The read-only token must differ from the full-access token.")]
         public void VerifySettings(int newPort, string token, string expected)
         {
             Load();
@@ -247,6 +257,51 @@ namespace PlayniteMcp.Tests
                 "{\"mcpServers\":{\"playnite\":{\"url\":\"http://127.0.0.1:5000/mcp\",\"headers\":{\"Authorization\":\"Bearer T\"}}}}"));
             Assert.That(Json.Parse(settings.ClaudeDesktopConfig).Compact(), Is.EqualTo(
                 "{\"mcpServers\":{\"playnite\":{\"command\":\"npx\",\"args\":[\"-y\",\"mcp-remote\",\"http://127.0.0.1:5000/mcp\",\"--header\",\"Authorization:${AUTH_HEADER}\"],\"env\":{\"AUTH_HEADER\":\"Bearer T\"}}}}"));
+        }
+
+        [Test]
+        public void PlainTextTokenFromAnEarlierVersion_IsEncryptedOnLoad()
+        {
+            data.Write(ConfigPath, "{\"Enabled\":true,\"Port\":" + port + ",\"Token\":\"legacy-token\",\"AllowModifications\":false}");
+            plugin = new PlayniteMcpPlugin(playnite.Api);
+
+            Assert.That(SavedText(), Does.Not.Contain("legacy-token"));
+            Assert.That(SavedToken(), Is.EqualTo("legacy-token"));
+            Assert.That(SavedReadOnlyToken(), Does.Match("^[A-Za-z0-9_-]{43}$"));
+            plugin.OnApplicationStarted(null);
+            Rpc(port, "legacy-token", "{\"id\":1,\"method\":\"ping\"}");
+        }
+
+        [Test]
+        public void TokenThatCannotBeDecrypted_IsReplaced()
+        {
+            // As if config.json was copied from another Windows user or PC.
+            data.Write(ConfigPath, "{\"Port\":" + port + ",\"ProtectedToken\":\"AQAAAG5vdCByZWFsbHk=\",\"ProtectedReadOnlyToken\":\"not base64!\"}");
+            plugin = new PlayniteMcpPlugin(playnite.Api);
+            Assert.That(SavedToken(), Does.Match("^[A-Za-z0-9_-]{43}$"));
+            Assert.That(SavedReadOnlyToken(), Does.Match("^[A-Za-z0-9_-]{43}$"));
+        }
+
+        [Test]
+        public void ReadOnlyToken_ReadsButNeverWritesEvenWhenWritesAreAllowed()
+        {
+            var game = playnite.Game("G");
+            var call = "{\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"set_favorite\",\"arguments\":{\"ids\":[\"" + game.Id + "\"],\"favorite\":true}}}";
+            Load(writes: true);
+            plugin.OnApplicationStarted(null);
+
+            Assert.That((string)Rpc(port, "ro", "{\"id\":1,\"method\":\"initialize\"}")["result"]["instructions"], Does.EndWith("write tools will refuse to run."));
+            var tools = Rpc(port, "ro", "{\"id\":1,\"method\":\"tools/list\"}")["result"]["tools"];
+            Assert.That(tools.Count(t => ((string)t["description"]).StartsWith("[Disabled: this connection uses the read-only access token.]")), Is.EqualTo(7));
+            Assert.That((bool)Rpc(port, "ro", "{\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"get_library_stats\"}}")["result"]["isError"], Is.False);
+
+            var refused = Rpc(port, "ro", call)["result"];
+            Assert.That((bool)refused["isError"], Is.True);
+            Assert.That((string)refused["content"][0]["text"], Is.EqualTo(McpHandler.ReadOnlyAccessMessage));
+            Assert.That(game.Favorite, Is.False);
+
+            Assert.That((bool)Rpc(port, "tok", call)["result"]["isError"], Is.False);
+            Assert.That(game.Favorite, Is.True);
         }
 
         [Test]

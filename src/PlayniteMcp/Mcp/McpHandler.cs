@@ -19,6 +19,12 @@ namespace PlayniteMcp.Mcp
             "Modifications are disabled. Ask the user to enable \"Allow modifications\" in Playnite: " +
             "Add-ons > Extensions settings > Generic > Playnite MCP Server, then save. No changes were made.";
 
+        public const string ReadOnlyAccessMessage =
+            "This connection uses the read-only access token, so it cannot change the library. " +
+            "Use the full-access token from the Playnite MCP Server settings to make changes. No changes were made.";
+
+        private const string ReadOnlyAccessNote = "[Disabled: this connection uses the read-only access token.] ";
+
         private const string WritesDisabledNote =
             "[Disabled: requires \"Allow modifications\" in the Playnite MCP Server extension settings.] ";
 
@@ -38,7 +44,8 @@ namespace PlayniteMcp.Mcp
         /// <summary>
         /// Handles a single JSON-RPC message. Returns the response object, or null for notifications.
         /// </summary>
-        public JObject Handle(JObject message)
+        /// <param name="canWrite">False for connections that authenticated with the read-only token.</param>
+        public JObject Handle(JObject message, bool canWrite = true)
         {
             var id = message["id"];
             var isNotification = id == null;
@@ -66,13 +73,13 @@ namespace PlayniteMcp.Mcp
                 switch (method)
                 {
                     case "initialize":
-                        return Result(id, Initialize(parameters));
+                        return Result(id, Initialize(parameters, canWrite));
                     case "ping":
                         return Result(id, new JObject());
                     case "tools/list":
-                        return Result(id, ListTools());
+                        return Result(id, ListTools(canWrite));
                     case "tools/call":
-                        return Result(id, CallTool(parameters));
+                        return Result(id, CallTool(parameters, canWrite));
                     default:
                         return Error(id, -32601, $"Method not found: {method}");
                 }
@@ -88,7 +95,7 @@ namespace PlayniteMcp.Mcp
             }
         }
 
-        private JObject Initialize(JObject parameters)
+        private JObject Initialize(JObject parameters, bool canWrite)
         {
             var requested = parameters.Value<string>("protocolVersion");
             var version = supportedProtocolVersions.Contains(requested) ? requested : supportedProtocolVersions[0];
@@ -105,21 +112,21 @@ namespace PlayniteMcp.Mcp
                     ["name"] = "playnite",
                     ["version"] = serverVersion
                 },
-                ["instructions"] = instructions
+                ["instructions"] = canWrite ? instructions : instructions + " This connection uses the read-only access token: write tools will refuse to run."
             };
         }
 
-        private JObject ListTools()
+        private JObject ListTools(bool canWrite)
         {
             var list = new JArray();
             foreach (var tool in tools.Values)
             {
                 // Write tools stay listed when disabled so the model can tell the user how to enable them.
-                var disabled = tool is IMcpWriteTool && !allowWrites;
+                var note = !(tool is IMcpWriteTool) ? null : !canWrite ? ReadOnlyAccessNote : !allowWrites ? WritesDisabledNote : null;
                 list.Add(new JObject
                 {
                     ["name"] = tool.Name,
-                    ["description"] = disabled ? WritesDisabledNote + tool.Description : tool.Description,
+                    ["description"] = note + tool.Description,
                     // Tools share one schema instance; adding it to the array would re-parent it.
                     ["inputSchema"] = tool.InputSchema.DeepClone(),
                     ["annotations"] = new JObject { ["readOnlyHint"] = !(tool is IMcpWriteTool) }
@@ -129,12 +136,17 @@ namespace PlayniteMcp.Mcp
             return new JObject { ["tools"] = list };
         }
 
-        private JObject CallTool(JObject parameters)
+        private JObject CallTool(JObject parameters, bool canWrite)
         {
             var name = parameters.Value<string>("name");
             if (name == null || !tools.TryGetValue(name, out var tool))
             {
                 throw new JsonRpcException(-32602, $"Unknown tool: {name}");
+            }
+
+            if (tool is IMcpWriteTool && !canWrite)
+            {
+                return ToolResult(ReadOnlyAccessMessage, isError: true);
             }
 
             if (tool is IMcpWriteTool && !allowWrites)
