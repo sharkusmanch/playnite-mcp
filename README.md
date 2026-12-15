@@ -203,7 +203,12 @@ For Tailscale addresses the firewall rule only admits the tailnet; otherwise it 
 If `127.0.0.1` is refused, the status names the missing reservation.
 ## Troubleshooting
 
-- **The server doesn't start:** Playnite shows a notification, and the settings page shows the error. This is usually a port already used by another program; pick a different port.
+- **The server doesn't start:** Playnite shows a notification, and the settings page shows the error. This is usually a port already used by another program; pick a different port. If it says `127.0.0.1` was refused, the port has a URL reservation and `127.0.0.1` needs one too (see *Reaching the server from other machines*).
+- **Other machines can't connect:** the settings page's status says which added addresses are not listening, and why. Check, in order:
+  1. Both reservations exist: `netsh http show urlacl` lists `127.0.0.1` and the added address for the port. Restart Playnite after adding them.
+  2. The address is still this PC's: a Tailscale or headscale address can change; update *Listen addresses* and its reservation.
+  3. The firewall rule admits the client's address.
+- **Another machine gets HTTP 403 with the full-access token:** that's intended. Use the read-only token, or turn on *Allow full access from other machines*.
 - **A client still shows write tools as disabled after you enabled them:** clients cache the tool list. Reconnect (in Claude Code: `/mcp`) or restart the client.
 - **Logs:** `%APPDATA%\Playnite\extensions.log`, lines starting with `PlayniteMcp`.
 
@@ -218,7 +223,7 @@ dotnet build src/PlayniteMcp/PlayniteMcp.csproj    # build
 dotnet test tests/PlayniteMcp.Tests                # run the tests
 ```
 
-Tests for known, still-unfixed bugs are marked `[KnownBug]` and skipped. Set `PLAYNITEMCP_STRICT=1` to run them, and `TEST_CULTURE` (for example `th-TH`) to run the suite under another culture.
+Tests for known, still-unfixed bugs are marked `[KnownBug]` and skipped. Set `PLAYNITEMCP_STRICT=1` to run them, and `TEST_CULTURE` (for example `th-TH`) to run the suite under another culture. The Playnite contract test is skipped when no Playnite is found; set `PLAYNITE_DIR` to a Playnite folder, and `PLAYNITEMCP_REQUIRE_PLAYNITE=1` to make a missing one fail instead (as CI does).
 
 ## License
 
