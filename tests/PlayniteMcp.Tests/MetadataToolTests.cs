@@ -623,6 +623,13 @@ namespace PlayniteMcp.Tests
             Assert.That(result["removed"].Select(r => (bool?)r["excluded_from_import"]), Is.EqualTo(new bool?[] { true, null, false }));
             Assert.That(playnite.ImportExclusions.Select(e => e.GameId), Is.EquivalentTo(new[] { "100", "200" }));
             Assert.That(budget.Remaining, Is.EqualTo(100 - 3 - 1));
+
+            // The journaled exclusion id undoes the exclusion with remove_import_exclusions.
+            var exclusionId = (string)result["removed"][0]["exclusion_id"];
+            Assert.That(exclusionId, Is.EqualTo(playnite.ImportExclusions.Single(e => e.GameId == "100").Id.ToString()));
+            Assert.That(result["removed"][2]["exclusion_id"], Is.Null);
+            new RemoveImportExclusionsTool(playnite.Api).Run("{'ids':['" + exclusionId + "']}");
+            Assert.That(playnite.ImportExclusions.Select(e => e.GameId), Is.EqualTo(new[] { "200" }));
         }
 
         [Test]

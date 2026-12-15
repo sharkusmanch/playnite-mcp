@@ -864,8 +864,13 @@ namespace PlayniteMcp.Tools
                     {
                         try
                         {
-                            row["excluded_from_import"] = Exclude(game);
-                            changes += (bool)row["excluded_from_import"] ? 1 : 0;
+                            row["excluded_from_import"] = Exclude(game, out var exclusionId);
+                            if ((bool)row["excluded_from_import"])
+                            {
+                                // Lets remove_import_exclusions undo it.
+                                row["exclusion_id"] = exclusionId.ToString();
+                                changes++;
+                            }
                         }
                         catch (Exception e)
                         {
@@ -886,6 +891,7 @@ namespace PlayniteMcp.Tools
                         ["removed"] = true,
                         ["backup"] = backups[game.Id],
                         ["excluded_from_import"] = row["excluded_from_import"] ?? false,
+                        ["exclusion_id"] = row["exclusion_id"],
                         ["changes"] = (bool?)row["excluded_from_import"] == true ? 2 : 1
                     });
                 }
@@ -928,9 +934,10 @@ namespace PlayniteMcp.Tools
         }
 
         /// <summary>Adds the game to Playnite's import exclusions; false when it already was excluded.</summary>
-        private bool Exclude(Game game)
+        private bool Exclude(Game game, out Guid id)
         {
             var item = new ImportExclusionItem(game.GameId, game.Name, game.PluginId, LibraryName(game));
+            id = item.Id;
             if (api.Database.ImportExclusions.Get(item.Id) != null)
             {
                 return false;
