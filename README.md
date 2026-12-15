@@ -102,6 +102,9 @@ Add an MCP server of type *Streamable HTTP* with the URL `http://127.0.0.1:39821
 | `get_recently_played` | Games by last played date, optionally within the last N days. |
 | `get_most_played` | Games by playtime. |
 | `get_library_health` | Problems Playnite only reports quietly: library integrations whose latest import failed (for example an expired Steam login), add-ons with updates available, current notifications, and when each source last recorded play. The server asks assistants to run it once per conversation and mention problems only when there are any. |
+| `get_playnite_info` | This installation, for comparing machines: Playnite version, desktop or fullscreen mode, portable and offline mode, themes, language, startup, import and update settings, installed extensions with versions and disabled state, and library plugins with game counts. Optionally only some sections. |
+| `get_running_game` | Games running, launching, installing or uninstalling right now, so an assistant can check whether you are playing before doing something disruptive. |
+| `list_emulators` | Configured emulators: whether the install folder exists, built-in and custom profiles with their platforms (custom ones with executable and arguments; scripts are named, not shown), and the game scanners with their folders. |
 
 ### Write (require *Allow modifications*)
 

@@ -187,6 +187,8 @@ namespace PlayniteMcp.Tests
         public FakeCollection<Region> Regions { get; } = new FakeCollection<Region>(n => new Region(n));
         public FakeCollection<Playnite.ImportExclusionItem> ImportExclusions { get; } = new FakeCollection<Playnite.ImportExclusionItem>();
         public FakeCollection<FilterPreset> FilterPresets { get; } = new FakeCollection<FilterPreset>();
+        public FakeCollection<Emulator> Emulators { get; } = new FakeCollection<Emulator>(n => new Emulator(n));
+        public FakeCollection<GameScannerConfig> GameScanners { get; } = new FakeCollection<GameScannerConfig>();
 
         /// <summary>The preset selected in Playnite's main view.</summary>
         public Guid ActivePreset { get; set; }
@@ -274,6 +276,8 @@ namespace PlayniteMcp.Tests
             db.Regions.Returns(Regions);
             db.ImportExclusions.Returns(ImportExclusions);
             db.FilterPresets.Returns(FilterPresets);
+            db.Emulators.Returns(Emulators);
+            db.GameScanners.Returns(GameScanners);
             // Only the fuzzy overloads match names like Playnite's library view; the others cut the first letter off.
             db.GetGameMatchesFilter(Arg.Any<Game>(), Arg.Any<FilterPresetSettings>(), true).Returns(call => Matches(call.ArgAt<Game>(0), call.ArgAt<FilterPresetSettings>(1)));
             db.GetFilteredGames(Arg.Any<FilterPresetSettings>(), true).Returns(call => Games.Where(g => Matches(g, call.ArgAt<FilterPresetSettings>(0))).ToList());
