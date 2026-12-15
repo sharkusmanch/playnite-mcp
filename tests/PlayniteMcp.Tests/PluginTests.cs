@@ -515,7 +515,8 @@ namespace PlayniteMcp.Tests
             // This PC keeps using 127.0.0.1, which is always served; other machines use the added address.
             Assert.That(settings.Endpoint, Is.EqualTo($"http://127.0.0.1:{port}/mcp"));
             Assert.That(settings.RemoteEndpoints, Is.EqualTo($"http://100.64.0.7:{port}/mcp"));
-            Assert.That(settings.UrlAclCommand, Does.Contain($"url=http://100.64.0.7:{port}/ "));
+            Assert.That(settings.UrlAclCommand.Split(new[] { Environment.NewLine }, StringSplitOptions.None).Select(c => c.Split(' ')[4]),
+                Is.EqualTo(new[] { $"url=http://127.0.0.1:{port}/", $"url=http://100.64.0.7:{port}/" }));
             Assert.That(settings.FirewallCommand, Does.EndWith("-RemoteAddress 100.64.0.0/10"));
             settings.AllowRemoteFullAccess = true;
             settings.EndEdit();

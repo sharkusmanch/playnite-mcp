@@ -56,7 +56,8 @@ namespace PlayniteMcp.Tests
 
             // HTTP.sys keeps each kind of host apart: an address needs its own reservation, not http://+:port/.
             var commands = ListenAddress.UrlAclCommands("127.0.0.1, 100.64.0.7, 192.168.1.5", 39821);
-            Assert.That(commands.Select(c => c.Split(' ')[4]), Is.EqualTo(new[] { "url=http://100.64.0.7:39821/", "url=http://192.168.1.5:39821/" }));
+            // ... and 127.0.0.1 needs one as soon as the port has any.
+            Assert.That(commands.Select(c => c.Split(' ')[4]), Is.EqualTo(new[] { "url=http://127.0.0.1:39821/", "url=http://100.64.0.7:39821/", "url=http://192.168.1.5:39821/" }));
             Assert.That(ListenAddress.UrlAclCommands("*", 39821).Single(), Does.StartWith("netsh http add urlacl url=http://+:39821/ user="));
             Assert.That(ListenAddress.UrlAclCommands("127.0.0.1", 39821), Is.Empty);
 
@@ -73,7 +74,9 @@ namespace PlayniteMcp.Tests
             Assert.That(ListenAddress.StartFailure(new HttpListenerException(5), "100.64.0.7", 39821),
                 Does.Contain("netsh http add urlacl url=http://100.64.0.7:39821/").And.Contain("Tailscale is not connected"));
             Assert.That(ListenAddress.StartFailure(new HttpListenerException(5), "127.0.0.1", 39821),
-                Does.Contain("netsh http delete urlacl url=http://+:39821/"));
+                Does.Contain("netsh http add urlacl url=http://127.0.0.1:39821/ user="));
+            Assert.That(ListenAddress.StartFailure(new HttpListenerException(183), "100.64.0.7", 39821),
+                Does.StartWith("Windows reports a conflict on 100.64.0.7 port 39821.").And.Contain("url=http://127.0.0.1:39821/"));
             Assert.That(ListenAddress.StartFailure(new HttpListenerException(1214), "100.64.0.7", 39821),
                 Does.StartWith("100.64.0.7 is not an address of this PC right now"));
             Assert.That(ListenAddress.StartFailure(new HttpListenerException(183), "127.0.0.1", 39821),

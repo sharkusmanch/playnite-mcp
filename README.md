@@ -172,6 +172,13 @@ Playnite's Steam add-on only watches installs it started itself. So for each Ste
 ## Privacy and security
 
 - By default the server only accepts connections from this computer (`127.0.0.1`). Every request needs an access token, and requests from web pages on other origins are rejected.
+- There are two tokens. The **full-access token** can use write tools when *Allow modifications* is on. The **read-only token** can never use them; give it to any client that only needs to read.
+- Tokens are stored in `config.json` encrypted with Windows DPAPI for your account, so other Windows accounts can't read them. Programs running under your own account still can. If the file is copied to another account or PC, the tokens can't be decrypted there and new ones are generated.
+- Requests are limited to 256 KiB and 8 at a time, 2 of which only the full-access token can use. JSON-RPC batches are refused, and a client must send its whole request within 10 seconds.
+- If you used the original extension (`PlayniteMcp_147fd9df-...`), its plain-text token is still in `%APPDATA%\Playnite\ExtensionsData\147fd9df-a4bd-498d-a4cd-78a4d2c4cc31\config.json`. This fork never reads it; delete that folder once you have uninstalled the original.
+- **The assistant decides what it reads, and with a cloud model that data is sent to the model provider.** That can include game names, playtime, notes and other library data. Use a local model (LM Studio, Ollama with Open WebUI, ...) if you want everything to stay on your machine.
+- `get_library_health` reads Playnite's `extensions.log` and, unless called with `check_updates: false`, asks the Playnite add-on database (`api.playnite.link`) for the latest version of each installed add-on, the same request Playnite makes for its own update check. Results are cached for 6 hours.
+- If a token leaks, click its *Regenerate* button in the settings, save, and update your clients.
 
 ### Reaching the server from other machines
 
@@ -181,18 +188,19 @@ The **Listen addresses** setting chooses where the server listens. `127.0.0.1` (
 
 If an added address can't be used (for example, Tailscale isn't connected yet at logon, or its address changed), the server keeps running on `127.0.0.1`, says why in its status and a notification, and tries the address again every minute. A stored value that is not valid falls back to `127.0.0.1`, never to every interface.
 
-Windows lets a program that isn't running as administrator listen on another address only after a one-time URL reservation **for that exact address**: a reservation for `http://+:39821/` does not cover `http://100.64.0.1:39821/`. The settings show the commands to run in an administrator terminal, for example:
+Windows lets a program that isn't running as administrator listen on another address only after a one-time URL reservation **for that exact address**: a reservation for `http://+:39821/` does not cover `http://100.64.0.1:39821/`. And once a port has any reservation, every address on it needs one, **including `127.0.0.1`**: without it the server can't start at all, or the added address reports a conflict. The settings show the commands to run in an administrator terminal (then restart Playnite), for example:
 
 ```
+netsh http add urlacl url=http://127.0.0.1:39821/ user="DOMAIN\you"
 netsh http add urlacl url=http://100.64.0.1:39821/ user="DOMAIN\you"
 New-NetFirewallRule -DisplayName "Playnite MCP Server" -Direction Inbound -Protocol TCP -LocalPort 39821 -Action Allow -RemoteAddress 100.64.0.0/10
 ```
 
-For Tailscale addresses the firewall rule only admits the tailnet; otherwise it is limited to private networks.
+For Tailscale addresses the firewall rule only admits the tailnet; otherwise it is limited to private networks. With `*`, only `http://+:39821/` is reserved; it serves `127.0.0.1` as well.
 
 **Other machines get read tools only.** The full-access token is refused from other machines unless you turn on *Allow full access from other machines*; give them the read-only token. Plain HTTP sends the token unencrypted, so prefer an encrypted network such as Tailscale.
 
-A leftover reservation for `http://+:39821/` can stop the server from starting even on `127.0.0.1`; the status then names the `netsh http delete urlacl` command that removes it.
+If `127.0.0.1` is refused, the status names the missing reservation.
 ## Troubleshooting
 
 - **The server doesn't start:** Playnite shows a notification, and the settings page shows the error. This is usually a port already used by another program; pick a different port.

@@ -137,9 +137,19 @@ namespace PlayniteMcp
         /// <summary>
         /// The URL reservations that let Playnite (not running as administrator) listen on the list's other addresses.
         /// HTTP.sys keeps each kind of host apart: a reservation for http://+:port/ does not cover http://100.64.0.1:port/.
+        /// Once a port has any reservation, every address on it needs one, 127.0.0.1 included (verified on Windows 11):
+        /// without it 127.0.0.1 is refused, or, if it was registered first, the other address conflicts with it.
+        /// With "*" only the wildcard is registered, and it serves 127.0.0.1 too.
         /// </summary>
-        public static List<string> UrlAclCommands(string list, int port) =>
-            Remote(list).Select(a => $"netsh http add urlacl url={Prefix(a, port)} user=\"{Environment.UserDomainName}\\{Environment.UserName}\"").ToList();
+        public static List<string> UrlAclCommands(string list, int port)
+        {
+            var remote = Remote(list);
+            var addresses = remote.Count == 0 || remote.Contains(All) ? remote : new[] { Local }.Concat(remote).ToList();
+            return addresses.Select(a => UrlAclCommand(a, port)).ToList();
+        }
+
+        public static string UrlAclCommand(string address, int port) =>
+            $"netsh http add urlacl url={Prefix(address, port)} user=\"{Environment.UserDomainName}\\{Environment.UserName}\"";
 
         /// <summary>
         /// A firewall rule letting other machines reach the port. For Tailscale addresses (100.64.0.0/10) it only admits the
@@ -173,22 +183,29 @@ namespace PlayniteMcp
             var normalized = Normalize(address) ?? address;
             if (listener?.ErrorCode == 5 && normalized == Local)
             {
-                // Without administrator rights 127.0.0.1 is always allowed, unless a reservation for this port claims it.
-                return $"Windows refused to let Playnite listen on 127.0.0.1 port {port} (access denied). A URL reservation for this port " +
-                    $"(see: netsh http show urlacl) may be in the way; remove it in an administrator terminal (netsh http delete urlacl url=http://+:{port}/) " +
-                    "or choose another port.";
+                // Without administrator rights 127.0.0.1 is allowed until the port has any reservation; then it needs its own.
+                return $"Windows refused to let Playnite listen on 127.0.0.1 port {port} (access denied). This port has a URL reservation " +
+                    $"(see: netsh http show urlacl), and then 127.0.0.1 needs one too. Run once in an administrator terminal: {UrlAclCommand(Local, port)} " +
+                    "Or remove the port's other reservations, or choose another port.";
             }
 
             if (listener?.ErrorCode == 5)
             {
                 return $"Windows refused (access denied). Either its URL reservation is missing (run once in an administrator terminal: " +
-                    $"netsh http add urlacl url={Prefix(normalized, port)} user=\"{Environment.UserDomainName}\\{Environment.UserName}\"), " +
+                    $"{UrlAclCommand(normalized, port)}), " +
                     $"or {normalized} is not an address of this PC right now (e.g. Tailscale is not connected or its address changed).";
             }
 
             if (listener?.ErrorCode == 1214 || listener?.ErrorCode == 87)
             {
                 return $"{normalized} is not an address of this PC right now (e.g. Tailscale is not connected or its address changed).";
+            }
+
+            if (listener?.ErrorCode == 183 && normalized != Local && normalized != All)
+            {
+                // Seen when 127.0.0.1 was registered before the port had reservations: it then needs one, and a fresh start.
+                return $"Windows reports a conflict on {normalized} port {port}. Once the port has a URL reservation, 127.0.0.1 needs one too " +
+                    $"(administrator terminal: {UrlAclCommand(Local, port)}); then restart Playnite.";
             }
 
             if (listener?.ErrorCode == 32 || listener?.ErrorCode == 183)

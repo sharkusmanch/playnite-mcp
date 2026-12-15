@@ -63,7 +63,7 @@
                 <TextBlock Margin="0,4,0,0" TextWrapping="Wrap" Opacity="0.75"
                            Text="When off, the full-access token is refused from other machines; they use the read-only token. When on, they can use every tool this PC can, within the settings above." />
                 <TextBlock Margin="0,8,0,4" TextWrapping="Wrap" Opacity="0.75"
-                           Text="Windows only lets Playnite listen on these addresses after a one-time URL reservation per address. Run in an administrator terminal:" />
+                           Text="Windows only lets Playnite listen on these addresses after a one-time URL reservation per address, and once the port has one, 127.0.0.1 needs one too. Run in an administrator terminal, then restart Playnite:" />
                 <DockPanel>
                     <Button DockPanel.Dock="Right" Content="Copy" Margin="10,0,0,0" VerticalAlignment="Top" Command="{Binding CopyUrlAclCommand}" />
                     <TextBox IsReadOnly="True" TextWrapping="Wrap" Text="{Binding UrlAclCommand, Mode=OneWay}" />
