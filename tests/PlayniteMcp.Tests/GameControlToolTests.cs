@@ -1221,6 +1221,92 @@ namespace PlayniteMcp.Tests
         }
 
         [Test]
+        public void Progress_SaysWhetherBytesMoveBetweenCalls()
+        {
+            var game = SteamGame(setup: g => g.IsInstalling = true);
+            var clock = new DateTime(2026, 12, 15, 12, 0, 0, DateTimeKind.Utc);
+            var tool = new GetInstallStatusTool(playnite.Api, watchers, progress: new InstallProgress(() => clock));
+            JToken Progress() => tool.Run(Ids(game))["games"][0]["steam"]["progress"];
+
+            steam.WriteManifest(steam.LibraryDir, AppId, "Parkitect", 1026, "Parkitect", bytesToDownload: 1000000000, bytesDownloaded: 100000000,
+                bytesToStage: 2000000000, bytesStaged: 0);
+            var first = Progress();
+            Assert.That(((bool)first["done"], first["progressing"].Type), Is.EqualTo((false, JTokenType.Null)));
+            Assert.That(((double)first["download_percent"], (double)first["install_percent"]), Is.EqualTo((10.0, 0.0)));
+            Assert.That((string)first["summary"], Does.StartWith("running; call again"));
+
+            clock = clock.AddSeconds(10);
+            steam.WriteManifest(steam.LibraryDir, AppId, "Parkitect", 1026, "Parkitect", bytesToDownload: 1000000000, bytesDownloaded: 400000000,
+                bytesToStage: 2000000000, bytesStaged: 100000000);
+            var moving = Progress();
+            Assert.That(((bool)moving["progressing"], (string)moving["summary"]), Is.EqualTo((true, "progressing")));
+            Assert.That(moving["since_last_check"].Compact(), Is.EqualTo("{\"seconds\":10.0,\"bytes\":400000000,\"mb_per_second\":40.0}"));
+
+            // Staging alone (downloaded bytes steady) is still progress.
+            clock = clock.AddSeconds(10);
+            steam.WriteManifest(steam.LibraryDir, AppId, "Parkitect", 1026, "Parkitect", bytesToDownload: 1000000000, bytesDownloaded: 400000000,
+                bytesToStage: 2000000000, bytesStaged: 300000000);
+            Assert.That((bool)Progress()["progressing"], Is.True);
+
+            clock = clock.AddSeconds(60);
+            var quiet = Progress();
+            Assert.That((quiet["progressing"].Type, (long)quiet["no_progress_for_seconds"]), Is.EqualTo((JTokenType.Null, 60L)));
+            Assert.That((string)quiet["summary"], Does.StartWith("running, no new bytes"));
+
+            clock = clock.AddMinutes(3);
+            var stalled = Progress();
+            Assert.That(((bool)stalled["progressing"], (long)stalled["no_progress_for_seconds"]), Is.EqualTo((false, 240L)));
+            Assert.That((string)stalled["summary"], Does.StartWith("stalled: no bytes downloaded or installed for 4 minutes"));
+
+            steam.WriteManifest(steam.LibraryDir, AppId, "Parkitect", 1026 | 512, "Parkitect", bytesToDownload: 1000000000, bytesDownloaded: 400000000,
+                bytesToStage: 2000000000, bytesStaged: 300000000, updateResult: 12);
+            var paused = Progress();
+            Assert.That(((bool)paused["progressing"], (long)paused["update_result"]), Is.EqualTo((false, 12L)));
+            Assert.That((string)paused["summary"], Does.StartWith("paused"));
+
+            steam.WriteManifest(steam.LibraryDir, AppId, "Parkitect", 4, "Parkitect");
+            var done = Progress();
+            Assert.That(done.Compact(), Is.EqualTo("{\"done\":true,\"summary\":\"done: installed and no download or update running\"}"));
+        }
+
+        [Test]
+        public void WaitSeconds_ReturnsAsSoonAsTheInstallFinishes()
+        {
+            var game = SteamGame(setup: g => g.IsInstalling = true);
+            steam.WriteManifest(steam.LibraryDir, AppId, "Parkitect", 1026, "Parkitect", bytesToDownload: 1000, bytesDownloaded: 10);
+            var tool = new GetInstallStatusTool(playnite.Api, watchers, progress: new InstallProgress(), pollInterval: TimeSpan.FromMilliseconds(50));
+            var finisher = System.Threading.Tasks.Task.Run(() =>
+            {
+                System.Threading.Thread.Sleep(300);
+                steam.WriteManifest(steam.LibraryDir, AppId, "Parkitect", 4, "Parkitect");
+            });
+
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            var result = tool.Run(new JObject { ["ids"] = new JArray(game.Id.ToString()), ["wait_seconds"] = 60 }.ToString());
+            finisher.Wait();
+            Assert.That(watch.Elapsed, Is.LessThan(TimeSpan.FromSeconds(10)));
+            Assert.That((bool)result["games"][0]["steam"]["progress"]["done"], Is.True);
+        }
+
+        [Test]
+        public void WaitSeconds_MeasuresProgressOverTheWait()
+        {
+            var game = SteamGame(setup: g => g.IsInstalling = true);
+            steam.WriteManifest(steam.LibraryDir, AppId, "Parkitect", 1026, "Parkitect", bytesToDownload: 1000, bytesDownloaded: 10);
+            var tool = new GetInstallStatusTool(playnite.Api, watchers, progress: new InstallProgress(), pollInterval: TimeSpan.FromMilliseconds(50));
+            var mover = System.Threading.Tasks.Task.Run(() =>
+            {
+                System.Threading.Thread.Sleep(300);
+                steam.WriteManifest(steam.LibraryDir, AppId, "Parkitect", 1026, "Parkitect", bytesToDownload: 1000, bytesDownloaded: 500);
+            });
+
+            var result = tool.Run(new JObject { ["ids"] = new JArray(game.Id.ToString()), ["wait_seconds"] = 1 }.ToString());
+            mover.Wait();
+            var progress = result["games"][0]["steam"]["progress"];
+            Assert.That(((bool)progress["done"], (bool)progress["progressing"], (long)progress["since_last_check"]["bytes"]), Is.EqualTo((false, true, 490L)));
+        }
+
+        [Test]
         public void OtherGamesOnly_DoNotReadSteam()
         {
             var other = OtherGame("Other");

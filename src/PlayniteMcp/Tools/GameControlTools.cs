@@ -1072,13 +1072,22 @@ namespace PlayniteMcp.Tools
     public class GetInstallStatusTool : IMcpTool
     {
         public const int MaxIds = 25;
+        public const int MaxWaitSeconds = 300;
+
+        /// <summary>Shared so progress is remembered across server restarts within one Playnite session.</summary>
+        private static readonly InstallProgress SharedProgress = new InstallProgress();
 
         private readonly IPlayniteAPI api;
         private readonly SteamWatchers watchers;
         private readonly string defaultLibrary;
+        private readonly InstallProgress progress;
+        private readonly TimeSpan pollInterval;
 
-        public GetInstallStatusTool(IPlayniteAPI api, SteamWatchers watchers, string defaultLibrary = null)
+        public GetInstallStatusTool(IPlayniteAPI api, SteamWatchers watchers, string defaultLibrary = null, InstallProgress progress = null,
+            TimeSpan? pollInterval = null)
         {
+            this.progress = progress ?? SharedProgress;
+            this.pollInterval = pollInterval ?? TimeSpan.FromSeconds(2);
             this.api = api;
             this.watchers = watchers;
             this.defaultLibrary = string.IsNullOrWhiteSpace(defaultLibrary) ? null : defaultLibrary.Trim();
@@ -1088,7 +1097,10 @@ namespace PlayniteMcp.Tools
 
         public string Description =>
             $"Install state of up to {MaxIds} games: Playnite's view (installed, installing, running, folder) and for Steam games the Steam " +
-            "client's (state flags, bytes downloaded of total, library, last content-log line). Use it to follow install_game and uninstall_game. " +
+            "client's (state flags, bytes downloaded of total, library, last content-log line). Use it to follow install_game and uninstall_game: " +
+            "steam.progress.done says the install finished, steam.progress.progressing whether bytes moved since your last call (null until " +
+            "there are two readings, false when paused or stalled), and summary says it in words. 'wait_seconds' waits until the Steam games " +
+            "finish or the time is up, so one call measures progress. " +
             "Without ids: the Steam libraries with free space and which one install_game uses by default.";
 
         public JObject InputSchema => new JObject
@@ -1101,6 +1113,11 @@ namespace PlayniteMcp.Tools
                     ["type"] = "array",
                     ["items"] = new JObject { ["type"] = "string" },
                     ["description"] = $"Ids of the games (from search_games), up to {MaxIds}. Omit to list the Steam libraries."
+                },
+                ["wait_seconds"] = new JObject
+                {
+                    ["type"] = "integer",
+                    ["description"] = $"Wait up to this long for the Steam installs or updates to finish, returning as soon as they do (default 0, max {MaxWaitSeconds}). The progress then covers the wait."
                 }
             }
         };
@@ -1125,6 +1142,7 @@ namespace PlayniteMcp.Tools
                 throw new McpToolException($"At most {MaxIds} games per call.");
             }
 
+            var wait = Args.Int(arguments, "wait_seconds", 0, 0, MaxWaitSeconds);
             var notFound = new JArray();
             var rows = PresetFormat.OnUiThread(api, () =>
             {
@@ -1176,11 +1194,16 @@ namespace PlayniteMcp.Tools
                     try
                     {
                         var libraries = steam.Libraries();
+                        if (wait > 0)
+                        {
+                            Wait(steam, libraries, rows.Where(r => r.AppId != null).Select(r => r.AppId.Value).ToList(), TimeSpan.FromSeconds(wait));
+                        }
+
                         long offset = 0;
                         var log = steam.ReadLog(ref offset);
                         foreach (var row in rows.Where(r => r.AppId != null))
                         {
-                            row.Json["steam"] = SteamStatus(steam, libraries, log, row.AppId.Value);
+                            row.Json["steam"] = SteamStatus(steam, libraries, log, row.AppId.Value, progress);
                         }
                     }
                     catch (Exception e) when (e is System.IO.IOException || e is UnauthorizedAccessException || e is FormatException)
@@ -1255,7 +1278,45 @@ namespace PlayniteMcp.Tools
             return result;
         }
 
-        private static JObject SteamStatus(SteamLocal steam, List<SteamLibraryFolder> libraries, List<string> log, long appId)
+        /// <summary>Reads the apps once (the start of the measured interval), then until none is running or the time is up.</summary>
+        private void Wait(SteamLocal steam, List<SteamLibraryFolder> libraries, List<long> appIds, TimeSpan wait)
+        {
+            var until = DateTime.UtcNow + wait;
+            foreach (var appId in appIds)
+            {
+                var manifest = steam.FindManifest(appId, libraries);
+                if (manifest != null)
+                {
+                    progress.Observe(manifest);
+                }
+            }
+
+            while (DateTime.UtcNow < until)
+            {
+                if (appIds.All(id => !StillRunning(steam, libraries, id)))
+                {
+                    return;
+                }
+
+                var left = until - DateTime.UtcNow;
+                System.Threading.Thread.Sleep(left < pollInterval ? (left > TimeSpan.Zero ? left : TimeSpan.Zero) : pollInterval);
+            }
+        }
+
+        private static bool StillRunning(SteamLocal steam, List<SteamLibraryFolder> libraries, long appId)
+        {
+            try
+            {
+                return steam.FindManifest(appId, libraries)?.IsUpdating == true;
+            }
+            catch (Exception e) when (e is System.IO.IOException || e is UnauthorizedAccessException || e is FormatException)
+            {
+                // Steam rewrites the manifest while it works; a read that fails mid-write is not the end of the install.
+                return true;
+            }
+        }
+
+        private static JObject SteamStatus(SteamLocal steam, List<SteamLibraryFolder> libraries, List<string> log, long appId, InstallProgress progress)
         {
             var status = new JObject { ["app_id"] = appId };
             var manifest = steam.FindManifest(appId, libraries);
@@ -1280,6 +1341,8 @@ namespace PlayniteMcp.Tools
                 {
                     status["size_on_disk_gb"] = GameControlTool.Gigabytes(manifest.SizeOnDisk.Value);
                 }
+
+                status["progress"] = progress.Observe(manifest);
             }
 
             var last = SteamLocal.LinesAbout(log, appId, 1).FirstOrDefault();

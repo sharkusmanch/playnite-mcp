@@ -381,6 +381,12 @@ namespace PlayniteMcp.Tools
         public long? SizeOnDisk { get; set; }
         public long? BytesToDownload { get; set; }
         public long? BytesDownloaded { get; set; }
+        public long? BytesToStage { get; set; }
+        public long? BytesStaged { get; set; }
+
+        /// <summary>Steam's result code for the last update; 0 is success. Its other values are not documented.</summary>
+        public long? UpdateResult { get; set; }
+
         public SteamLibraryFolder Library { get; set; }
         public string ManifestPath { get; set; }
 
@@ -391,6 +397,12 @@ namespace PlayniteMcp.Tools
         public bool IsFullyInstalled => HasInstalledFlag && (StateFlags & UpdateFlags) == 0;
 
         public bool IsUpdating => (StateFlags & UpdateFlags) != 0;
+
+        /// <summary>The UpdatePaused flag: queued behind another download or paused by the user. Only trusted with no bytes moving.</summary>
+        public bool IsPaused => (StateFlags & 512) != 0;
+
+        /// <summary>Downloaded plus written to disk: grows while an install makes progress in either phase.</summary>
+        public long WorkDone => (BytesDownloaded ?? 0) + (BytesStaged ?? 0);
 
         /// <summary>Names of the set flags, bit 0 first; unknown bits as numbers.</summary>
         public List<string> StateNames => Enumerable.Range(0, 40)
@@ -410,7 +422,10 @@ namespace PlayniteMcp.Tools
                 InstallDir = state.Get("installdir"),
                 SizeOnDisk = state.GetLong("SizeOnDisk"),
                 BytesToDownload = state.GetLong("BytesToDownload"),
-                BytesDownloaded = state.GetLong("BytesDownloaded")
+                BytesDownloaded = state.GetLong("BytesDownloaded"),
+                BytesToStage = state.GetLong("BytesToStage"),
+                BytesStaged = state.GetLong("BytesStaged"),
+                UpdateResult = state.GetLong("UpdateResult")
             };
         }
     }

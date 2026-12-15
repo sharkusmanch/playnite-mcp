@@ -167,7 +167,8 @@ namespace PlayniteMcp.Tests
 
         /// <summary>An appmanifest_&lt;appid&gt;.acf as Steam writes it.</summary>
         public void WriteManifest(string library, long appId, string name, long stateFlags, string installDir,
-            long bytesToDownload = 11457697024, long bytesDownloaded = 11457697024, long sizeOnDisk = 13907199569)
+            long bytesToDownload = 11457697024, long bytesDownloaded = 11457697024, long sizeOnDisk = 13907199569,
+            long bytesToStage = 0, long bytesStaged = 0, long updateResult = 0)
         {
             var text =
                 "\"AppState\"\n{\n" +
@@ -180,9 +181,10 @@ namespace PlayniteMcp.Tests
                 "\t\"LastUpdated\"\t\t\"1797154694\"\n\t\"LastPlayed\"\t\t\"0\"\n" +
                 $"\t\"SizeOnDisk\"\t\t\"{sizeOnDisk}\"\n" +
                 "\t\"StagingSize\"\t\t\"0\"\n\t\"buildid\"\t\t\"20313671\"\n\t\"LastOwner\"\t\t\"76561198046971326\"\n" +
-                "\t\"DownloadType\"\t\t\"1\"\n\t\"UpdateResult\"\t\t\"0\"\n" +
+                "\t\"DownloadType\"\t\t\"1\"\n" + $"\t\"UpdateResult\"\t\t\"{updateResult}\"\n" +
                 $"\t\"BytesToDownload\"\t\t\"{bytesToDownload}\"\n" +
                 $"\t\"BytesDownloaded\"\t\t\"{bytesDownloaded}\"\n" +
+                $"\t\"BytesToStage\"\t\t\"{bytesToStage}\"\n\t\"BytesStaged\"\t\t\"{bytesStaged}\"\n" +
                 "\t\"TargetBuildID\"\t\t\"20313671\"\n\t\"AutoUpdateBehavior\"\t\t\"0\"\n" +
                 $"\t\"InstalledDepots\"\n\t{{\n\t\t\"{appId + 1}\"\n\t\t{{\n\t\t\t\"manifest\"\t\t\"2021123861969525270\"\n\t\t\t\"size\"\t\t\"{sizeOnDisk}\"\n\t\t}}\n\t}}\n" +
                 "\t\"SharedDepots\"\n\t{\n\t\t\"228989\"\t\t\"228980\"\n\t}\n" +
