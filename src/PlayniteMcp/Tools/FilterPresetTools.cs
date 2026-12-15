@@ -864,7 +864,7 @@ namespace PlayniteMcp.Tools
                 var notes = new List<string>();
                 if (existing != null && api.MainView.GetActiveFilterPreset() == saved.Id)
                 {
-                    notes.Add("This preset is active: Playnite's library view shows the change after another preset is selected and then this one again.");
+                    notes.Add("This preset is active: Playnite's library view shows the change after apply_filter_preset applies it again.");
                 }
 
                 if (existing != null && (name != null || quick != null))
