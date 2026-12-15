@@ -34,6 +34,9 @@ namespace PlayniteMcp.Tools
 
         /// <summary>Per rule that changed the name (platform, edition, ...), the text it removed or replaced.</summary>
         public readonly Dictionary<string, string> Removed = new Dictionary<string, string>();
+
+        /// <summary>A year removed from brackets ("Prey (2017)"): stores add it to tell reboots apart.</summary>
+        public int? Year;
     }
 
     /// <summary>
@@ -44,7 +47,7 @@ namespace PlayniteMcp.Tools
     public static class NameNormalizer
     {
         /// <summary>Rules in the order find_duplicates reports them.</summary>
-        public static readonly string[] Rules = { "the", "and", "numeral", "platform", "edition", "year_in_name", "remaster" };
+        public static readonly string[] Rules = { "the", "and", "numeral", "platform", "platform_name", "edition", "year_in_name", "remaster" };
 
         private const RegexOptions Options = RegexOptions.CultureInvariant | RegexOptions.Compiled;
         private const string Separators = @"[\s:\-–—,|/~]";
@@ -68,7 +71,8 @@ namespace PlayniteMcp.Tools
         private static readonly Regex bracket = new Regex(@"^(?<base>.*?\S)\s*(?:\((?<inner>[^()]*)\)|\[(?<inner>[^\[\]]*)\])\s*$", Options);
         private static readonly Regex year = new Regex(@"^(?:19|20)\d\d$", Options);
         private static readonly Regex editionOnly = Whole(edition);
-        private static readonly Regex platformOnly = Whole($"{platformTag}|{platformPhrase}");
+        private static readonly Regex platformOnly = Whole(platformTag);
+        private static readonly Regex platformPhraseOnly = Whole(platformPhrase);
         private static readonly Regex remasterOnly = Whole(remaster);
         private static readonly Regex editionTail = Tail(edition);
         private static readonly Regex platformTail = Tail(platformPhrase);
@@ -107,18 +111,24 @@ namespace PlayniteMcp.Tools
                         var inner = m.Groups["inner"].Value.Trim();
                         var rule = year.IsMatch(inner) ? "year_in_name"
                             : platformOnly.IsMatch(inner) ? "platform"
+                            : platformPhraseOnly.IsMatch(inner) ? "platform_name"
                             : editionOnly.IsMatch(inner) ? "edition"
                             : loose && remasterOnly.IsMatch(inner) ? "remaster"
                             : null;
                         if (rule != null && TryRemove(result, rule, inner, m.Groups["base"].Value, ref text))
                         {
+                            if (rule == "year_in_name")
+                            {
+                                result.Year = int.Parse(inner, CultureInfo.InvariantCulture);
+                            }
+
                             changed = true;
                             continue;
                         }
                     }
 
                     changed = TryTail(result, "edition", editionTail, ref text) ||
-                        TryTail(result, "platform", platformTail, ref text) ||
+                        TryTail(result, "platform_name", platformTail, ref text) ||
                         (loose && TryTail(result, "remaster", remasterTail, ref text));
                 }
                 while (changed);

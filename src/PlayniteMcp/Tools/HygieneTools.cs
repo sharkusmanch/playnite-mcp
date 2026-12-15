@@ -17,7 +17,7 @@ namespace PlayniteMcp.Tools
             new JObject { ["type"] = "string", ["enum"] = new JArray(values), ["description"] = description };
 
         public static readonly JObject Filter = Prop("object",
-            "search_games filters limiting which games are checked, e.g. {\"sources\":[\"Steam\",\"Xbox\"]}. Hidden games are left out unless it has hidden:true.");
+            "search_games filters limiting which games are checked, e.g. {\"sources\":[\"Steam\",\"Xbox\"]}. Hidden games are left out; hidden:true checks only hidden games.");
 
         public static JObject Paging(JObject properties, int defaultLimit, int maxLimit)
         {
@@ -83,7 +83,7 @@ namespace PlayniteMcp.Tools
         public string Description =>
             "Find games that are probably the same game more than once, e.g. Steam and Xbox copies or a manual entry next to an import. " +
             "Each group has 'why' (same_name, spelling, the, and, numeral, platform, edition, year_in_name, remaster; " +
-            "release_years_match or release_years_differ), a 'confidence', and its games as rows with playtime and install state " +
+            "platform_name, release_years_match, release_years_differ, platforms_differ), a 'confidence' (low when years or platforms differ), and its games as rows with playtime and install state " +
             "to choose which copy to keep. Paged by group; 'duplicate_games' counts all games in groups.";
 
         public JObject InputSchema => schema;
@@ -119,7 +119,7 @@ namespace PlayniteMcp.Tools
                 .Where(m => m.Name.Key.Length > 0)
                 .GroupBy(m => m.Name.Key, StringComparer.Ordinal)
                 .Where(g => g.Count() > 1)
-                .Select(g => Describe(g.Key, g.ToList()))
+                .Select(g => Describe(g.Key, g.ToList(), index))
                 .ToList();
 
             var ordered = Order(groups, sort).ToList();
@@ -130,7 +130,7 @@ namespace PlayniteMcp.Tools
             return result;
         }
 
-        private static Group Describe(string key, List<Member> members)
+        private static Group Describe(string key, List<Member> members, LibraryIndex index)
         {
             var why = new List<string>();
             if (members.Select(m => m.Game.Name.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).Count() == 1)
@@ -155,10 +155,21 @@ namespace PlayniteMcp.Tools
                 }
             }
 
-            // A year either way is common between platforms and regions; more is a different game or a remake.
-            var years = members.Where(m => m.Game.ReleaseDate != null).Select(m => m.Game.ReleaseDate.Value.Year).ToList();
+            // A year either way is common between platforms and regions; more is a different game or a remake. A year
+            // in brackets counts as a release year: stores add it to tell a reboot from the original ("Prey (2017)").
+            var years = members.SelectMany(m => new[] { m.Game.ReleaseDate?.Year, m.Name.Year }).Where(y => y != null).Select(y => y.Value).ToList();
             var yearsDiffer = years.Count > 1 && years.Max() - years.Min() > 1;
-            var yearsMatch = years.Count == members.Count && !yearsDiffer;
+            var yearsMatch = members.All(m => m.Game.ReleaseDate != null) && !yearsDiffer;
+            var yearUnconfirmed = why.Contains("year_in_name") && members.Any(m => m.Game.ReleaseDate == null && m.Name.Year == null);
+
+            // Same name on different platforms is usually a different game (Tetris for NES and Game Boy).
+            var platformSets = members.Select(m => new HashSet<string>(index.Names(ValueField.Platforms, m.Game), StringComparer.OrdinalIgnoreCase)).ToList();
+            var platformsDiffer = platformSets.All(s => s.Count > 0) &&
+                platformSets.Any(a => platformSets.Any(b => !a.Overlaps(b)));
+            if (platformsDiffer)
+            {
+                why.Add("platforms_differ");
+            }
             if (yearsDiffer)
             {
                 why.Add("release_years_differ");
@@ -169,11 +180,11 @@ namespace PlayniteMcp.Tools
             }
 
             string confidence;
-            if (yearsDiffer || why.Contains("remaster"))
+            if (yearsDiffer || yearUnconfirmed || platformsDiffer || why.Contains("remaster"))
             {
                 confidence = "low";
             }
-            else if (why.Where(w => !w.StartsWith("release_years")).All(strongReasons.Contains) || yearsMatch)
+            else if (why.Where(w => !w.StartsWith("release_years")).All(strongReasons.Contains) || (yearsMatch && !why.Contains("platform_name")))
             {
                 confidence = "high";
             }
@@ -249,7 +260,7 @@ namespace PlayniteMcp.Tools
     /// <summary>Games missing metadata, with counts per field, for update_game_metadata and set_game_image to fill in.</summary>
     public class FindMetadataGapsTool : IMcpTool
     {
-        public const int MaxLimit = 500;
+        public const int MaxLimit = 200;
         public const string NoSource = "(none)";
 
         private static readonly string[] imageFields = { "cover", "background", "icon" };
@@ -429,7 +440,7 @@ namespace PlayniteMcp.Tools
                 case "icon":
                     return string.IsNullOrWhiteSpace(Image(game, field));
                 // Markup without text (<p></p>, <br>) shows as an empty description too.
-                case "description": return string.IsNullOrWhiteSpace(game.Description) || string.IsNullOrWhiteSpace(HtmlText.ToPlainText(game.Description));
+                case "description": return !HasText(game.Description);
                 case "release_date": return game.ReleaseDate == null;
                 case "critic_score": return game.CriticScore == null;
                 case "community_score": return game.CommunityScore == null;
@@ -443,6 +454,71 @@ namespace PlayniteMcp.Tools
                 case "age_ratings": return index.Names(ValueField.AgeRatings, game).Count == 0;
                 default: throw new ArgumentOutOfRangeException(nameof(field), field, null);
             }
+        }
+
+        /// <summary>
+        /// Whether a description shows any text. Most do in their first tags, so a scan for a letter or digit outside
+        /// tags and entities answers quickly; only text-less markup goes through the full HTML conversion.
+        /// </summary>
+        public static bool HasText(string html)
+        {
+            if (string.IsNullOrWhiteSpace(html))
+            {
+                return false;
+            }
+
+            var inTag = false;
+            var inEntity = false;
+            foreach (var c in html)
+            {
+                if (inTag)
+                {
+                    inTag = c != '>';
+                }
+                else if (inEntity)
+                {
+                    inEntity = c != ';' && !char.IsWhiteSpace(c) && c != '<';
+                    inTag = c == '<';
+                }
+                else if (c == '<')
+                {
+                    inTag = true;
+                }
+                else if (c == '&')
+                {
+                    inEntity = true;
+                }
+                else if (char.IsLetterOrDigit(c))
+                {
+                    return true;
+                }
+            }
+
+            return !string.IsNullOrWhiteSpace(HtmlText.ToPlainText(html));
+        }
+
+        private static readonly System.Collections.Concurrent.ConcurrentDictionary<char, bool> networkDrives =
+            new System.Collections.Concurrent.ConcurrentDictionary<char, bool>();
+
+        /// <summary>Mapped network drives, which can block like a share when the server is away.</summary>
+        private static bool OnNetworkDrive(string path)
+        {
+            if (path.Length < 2 || path[1] != ':' || !char.IsLetter(path[0]))
+            {
+                return false;
+            }
+
+            return networkDrives.GetOrAdd(char.ToUpperInvariant(path[0]), letter =>
+            {
+                try
+                {
+                    return new DriveInfo(letter.ToString()).DriveType == DriveType.Network;
+                }
+                catch (Exception)
+                {
+                    return false;
+                }
+            });
         }
 
         /// <summary>
@@ -467,13 +543,18 @@ namespace PlayniteMcp.Tools
 
             try
             {
+                if (OnNetworkDrive(image))
+                {
+                    return false;
+                }
+
                 if (File.Exists(image))
                 {
                     return false;
                 }
 
                 var full = db.GetFullFilePath(image);
-                if (string.IsNullOrEmpty(full) || full.StartsWith(@"\\", StringComparison.Ordinal))
+                if (string.IsNullOrEmpty(full) || full.StartsWith(@"\\", StringComparison.Ordinal) || OnNetworkDrive(full))
                 {
                     return false;
                 }

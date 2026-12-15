@@ -207,6 +207,49 @@ namespace PlayniteMcp.Tests
         }
 
         [Test]
+        public void AYearInBrackets_WithoutDatesToConfirmIt_IsLow()
+        {
+            // Stores add the year to tell a reboot from the original; with no dates nothing says they are one game.
+            Add("Thief", "Steam");
+            Add("Thief (2014)", "Epic");
+            // The bracketed year confirms a copy whose release date matches it.
+            Add("Hitman", "Steam", g => g.ReleaseDate = new ReleaseDate(2016));
+            Add("Hitman (2016)", "Epic");
+
+            var groups = tool.Run("{'sort':'name'}")["groups"];
+            Assert.That(groups.Select(g => First(g) + "=" + (string)g["confidence"]), Is.EqualTo(new[] { "Hitman=medium", "Thief=low" }));
+        }
+
+        [Test]
+        public void SameNameOnDifferentPlatforms_IsLow()
+        {
+            Add("Tetris", "RomM", g => g.PlatformIds = FakePlaynite.Ids(playnite.Platforms, "Nintendo Entertainment System"));
+            Add("Tetris", "RomM", g => g.PlatformIds = FakePlaynite.Ids(playnite.Platforms, "Nintendo Game Boy"));
+            // One copy without a platform says nothing either way.
+            Add("Celeste", "Steam", g => g.PlatformIds = FakePlaynite.Ids(playnite.Platforms, "PC (Windows)"));
+            Add("Celeste", "Manual");
+
+            var groups = tool.Run("{'sort':'name'}")["groups"];
+            Assert.That(groups.Select(g => First(g) + "=" + (string)g["confidence"] + ":" + string.Join(",", g["why"].Strings())),
+                Is.EqualTo(new[] { "Celeste=high:same_name", "Tetris=low:same_name,platforms_differ" }));
+        }
+
+        [Test]
+        public void PlatformPhrases_AreNotStrongLikeBracketedTags()
+        {
+            // "Minecraft for Windows" is Bedrock, a different game from Java's "Minecraft".
+            // Matching years do not make it high either.
+            Add("Minecraft for Windows", "Xbox", g => g.ReleaseDate = new ReleaseDate(2011));
+            Add("Minecraft", "Manual", g => g.ReleaseDate = new ReleaseDate(2011));
+            Add("Celeste (PC)", "Epic");
+            Add("Celeste", "Steam");
+
+            var groups = tool.Run("{'sort':'name'}")["groups"];
+            Assert.That(groups.Select(g => First(g) + "=" + (string)g["confidence"] + ":" + string.Join(",", g["why"].Strings())),
+                Is.EqualTo(new[] { "Celeste=high:platform", "Minecraft=medium:platform_name,release_years_match" }));
+        }
+
+        [Test]
         public void YearsOneApart_StillMatch()
         {
             Add("Hollow Knight", "Steam", g => g.ReleaseDate = new ReleaseDate(2017));
@@ -408,6 +451,9 @@ namespace PlayniteMcp.Tests
             Assert.That(missing, Is.EqualTo(new[] { "cover", "description", "genres", "developers", "links" }));
         }
 
+        [TestCase("&nbsp;<br>&nbsp;", true)]
+        [TestCase("<div class=\"x\"><img src=\"a.png\"/></div>", true)]
+        [TestCase("&lt;b&gt; 1", false)]
         [TestCase("<p></p>", true)]
         [TestCase("<p> <br/> </p>", true)]
         [TestCase("<p>x</p>", false)]

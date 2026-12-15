@@ -186,6 +186,26 @@ namespace PlayniteMcp.Tools
                 }
             }
 
+            // Add-ons share state between instances (rate limiters, cache files), so one fetch runs at a time.
+            if (!FetchLock.Wait(TimeSpan.FromSeconds(30)))
+            {
+                throw new McpToolException("Another fetch_metadata call is still running. Try again when it has finished.");
+            }
+
+            try
+            {
+                return FetchAll(source, ids, requested, wanted, result, includeUnchanged, fullDescription, timeout);
+            }
+            finally
+            {
+                FetchLock.Release();
+            }
+        }
+
+        private static readonly SemaphoreSlim FetchLock = new SemaphoreSlim(1, 1);
+
+        private object FetchAll(Source source, List<string> ids, List<string> requested, List<Field> wanted, JObject result, bool includeUnchanged, bool fullDescription, TimeSpan timeout)
+        {
             var games = new JArray();
             var notFound = new JArray();
             var clock = Stopwatch.StartNew();
@@ -705,6 +725,11 @@ namespace PlayniteMcp.Tools
                     errors[field.Key] = e.Message;
                     continue;
                 }
+                catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
+                {
+                    errors[field.Key] = "Could not save the image: " + e.Message;
+                    continue;
+                }
 
                 if (value == null)
                 {
@@ -924,6 +949,26 @@ namespace PlayniteMcp.Tools
 
             if (source.Length >= 3 && char.IsLetter(source[0]) && source[1] == ':' && (source[2] == '\\' || source[2] == '/'))
             {
+                // Library add-ons give a game's exe as its icon (Epic, Battle.net); set_game_image takes only image files.
+                var head = new byte[16];
+                int read;
+                try
+                {
+                    using (var stream = File.OpenRead(source))
+                    {
+                        read = stream.Read(head, 0, head.Length);
+                    }
+                }
+                catch (Exception e) when (e is IOException || e is UnauthorizedAccessException || e is ArgumentException || e is NotSupportedException)
+                {
+                    throw new McpToolException($"The source gave a file that cannot be read: '{source}' ({e.Message}).");
+                }
+
+                if (ImageFiles.DetectExtension(head, read) == null)
+                {
+                    throw new McpToolException($"The source gave '{source}', which is not an image file (an icon inside a program cannot be set with set_game_image).");
+                }
+
                 return source;
             }
 

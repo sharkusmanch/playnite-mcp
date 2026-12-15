@@ -318,14 +318,29 @@ namespace PlayniteMcp.Tests
         }
 
         [Test]
-        public void LocalImagePaths_AreReturnedAsTheyAre()
+        public void LocalImageFiles_AreReturnedAsTheyAre_ProgramsAndMissingFilesAreErrors()
         {
-            var game = playnite.Game("G");
-            var provider = Provider(MetadataField.Icon);
-            provider.GetIcon(Arg.Any<GetMetadataFieldArgs>()).Returns(new MetadataFile(@"C:\Games\Game\icon.png"));
-            AddPlugin("P", provider);
+            using (var dir = new TempDir())
+            {
+                var png = System.IO.Path.Combine(dir.Path, "icon.png");
+                System.IO.File.WriteAllBytes(png, new byte[] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 0 });
+                // Epic and Battle.net give the game's exe as its icon.
+                var exe = System.IO.Path.Combine(dir.Path, "game.exe");
+                System.IO.File.WriteAllBytes(exe, new byte[] { 0x4D, 0x5A, 0x90, 0, 3, 0, 0, 0 });
 
-            Assert.That((string)Fetch(game, "P")["games"][0]["metadata"]["icon"], Is.EqualTo(@"C:\Games\Game\icon.png"));
+                var game = playnite.Game("G");
+                var provider = Provider(MetadataField.Icon);
+                AddPlugin("P", provider);
+
+                provider.GetIcon(Arg.Any<GetMetadataFieldArgs>()).Returns(new MetadataFile(png));
+                Assert.That((string)Fetch(game, "P")["games"][0]["metadata"]["icon"], Is.EqualTo(png));
+
+                provider.GetIcon(Arg.Any<GetMetadataFieldArgs>()).Returns(new MetadataFile(exe));
+                Assert.That((string)Fetch(game, "P")["games"][0]["errors"]["icon"], Does.Contain("not an image file"));
+
+                provider.GetIcon(Arg.Any<GetMetadataFieldArgs>()).Returns(new MetadataFile(System.IO.Path.Combine(dir.Path, "gone.png")));
+                Assert.That((string)Fetch(game, "P")["games"][0]["errors"]["icon"], Does.Contain("cannot be read"));
+            }
         }
 
         public enum Priority { First, Random, Select }
