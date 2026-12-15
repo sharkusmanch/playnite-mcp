@@ -112,9 +112,9 @@ namespace PlayniteMcp.Tools
                     }
                 };
 
-                foreach (var field in listFields)
+                foreach (var list in listFields)
                 {
-                    properties[field.Key] = StringArrayProp($"Replaces the game's {field.Key.Replace('_', ' ')}: up to {MaxValues} names of at most {MaxValueLength} characters.");
+                    properties[list.Key] = StringArrayProp($"Replaces the game's {list.Key.Replace('_', ' ')}: up to {MaxValues} names of at most {MaxValueLength} characters.");
                 }
 
                 return properties;

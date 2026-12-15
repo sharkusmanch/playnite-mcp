@@ -3,7 +3,8 @@
   <PropertyGroup>
     <TargetFramework>net462</TargetFramework>
     <UseWPF>true</UseWPF>
-    <LangVersion>latest</LangVersion>
+    <!-- Pinned: "latest" follows the installed SDK, so CI and local builds would compile different C# versions. -->
+    <LangVersion>12</LangVersion>
     <RootNamespace>PlayniteMcp</RootNamespace>
     <AssemblyName>PlayniteMcp</AssemblyName>
     <Version>0.2.0</Version>
