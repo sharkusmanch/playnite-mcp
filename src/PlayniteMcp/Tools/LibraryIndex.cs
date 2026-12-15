@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using Newtonsoft.Json.Linq;
 using Playnite.SDK;
@@ -56,12 +57,41 @@ namespace PlayniteMcp.Tools
 
         public List<Game> Games { get; }
 
+        public IGameDatabaseAPI Database => db;
+
         public LibraryIndex(IGameDatabaseAPI db)
         {
             this.db = db;
-            Games = db.Games.ToList();
+            Games = Snapshot(db.Games);
         }
 
+        /// <summary>
+        /// Copies a database collection safely while a library update may be changing it. ToList() on Playnite's
+        /// ItemCollection reads Count and then copies into an array of that size, which throws if an item is added
+        /// in between; enumerating uses the collection's own snapshot.
+        /// </summary>
+        public static List<T> Snapshot<T>(IEnumerable<T> items) => items.Select(item => item).ToList();
+
+        /// <summary>Case- and accent-insensitive substring match, so "pokemon" finds "Pokémon".</summary>
+        public static bool ContainsText(string text, string query) =>
+            text != null && CultureInfo.InvariantCulture.CompareInfo.IndexOf(text, query, MatchOptions) >= 0;
+
+        private const CompareOptions MatchOptions =
+            CompareOptions.IgnoreCase | CompareOptions.IgnoreNonSpace | CompareOptions.IgnoreWidth | CompareOptions.IgnoreKanaType;
+
+        /// <summary>
+        /// Rejects a query made only of characters the match ignores (combining accents, soft hyphens, ...), which
+        /// would otherwise match every name and look like a filter that worked.
+        /// </summary>
+        public static string SearchableQuery(string query, string argument)
+        {
+            if (query != null && CultureInfo.InvariantCulture.CompareInfo.Compare(query, "", MatchOptions) == 0)
+            {
+                throw new McpToolException($"'{argument}' has no searchable characters.");
+            }
+
+            return query;
+        }
         public Dictionary<Guid, string> NameMap(ValueField field)
         {
             if (!names.TryGetValue(field, out var map))
@@ -103,7 +133,7 @@ namespace PlayniteMcp.Tools
                 if (matches.Count == 0)
                 {
                     var suggestions = map.Values
-                        .Where(v => v != null && v.IndexOf(name, StringComparison.OrdinalIgnoreCase) >= 0)
+                        .Where(v => ContainsText(v, name))
                         .Distinct()
                         .Take(5)
                         .ToList();
@@ -215,7 +245,7 @@ namespace PlayniteMcp.Tools
 
         public static double? Gigabytes(ulong? bytes) => bytes > 0 ? Math.Round(bytes.Value / 1073741824.0, 2) : (double?)null;
 
-        public static string FormatDate(DateTime? date) => date?.ToString("yyyy-MM-dd");
+        public static string FormatDate(DateTime? date) => date?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
 
         public static string FormatReleaseDate(ReleaseDate? date)
         {

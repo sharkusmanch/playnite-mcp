@@ -10,7 +10,9 @@ namespace PlayniteMcp.Tools
 {
     public class SetCompletionStatusTool : WriteTool
     {
-        public SetCompletionStatusTool(IPlayniteAPI api) : base(api) { }
+        public SetCompletionStatusTool(IPlayniteAPI api, WriteGate gate = null) : base(api, gate) { }
+
+        protected override JToken ValueOf(Game game) => (JToken)(game.CompletionStatusId == Guid.Empty ? null : game.CompletionStatusId.ToString());
 
         public override string Name => "set_completion_status";
 
@@ -43,28 +45,48 @@ namespace PlayniteMcp.Tools
 
     public class AddTagsTool : WriteTool
     {
-        public AddTagsTool(IPlayniteAPI api) : base(api) { }
+        public const int MaxTags = 20;
+        public const int MaxTagLength = 100;
+
+        public AddTagsTool(IPlayniteAPI api, WriteGate gate = null) : base(api, gate) { }
+
+        protected override JToken ValueOf(Game game) => Ids(game.TagIds);
 
         public override string Name => "add_tags";
 
         public override string Description =>
-            "Add tags to games. Tags that don't exist yet are created (matching existing tags case-insensitively).";
+            $"Add up to {MaxTags} tags to games. Tags that don't exist yet are created (matching existing tags case-insensitively).";
 
         protected override JObject Properties => new JObject
         {
-            ["tags"] = StringArrayProp("Tag names to add.")
+            ["tags"] = StringArrayProp($"Tag names to add, up to {MaxTags}, each at most {MaxTagLength} characters.")
         };
 
         protected override Func<Game, bool> Prepare(JObject args, LibraryIndex index)
         {
             var names = Args.StringList(args, "tags") ?? throw new McpToolException("'tags' is required.");
-            var tagIds = names
-                .Select(n => Api.Database.Tags.Add(n, (tag, name) => string.Equals(tag.Name, name, StringComparison.OrdinalIgnoreCase)).Id)
-                .Distinct()
-                .ToList();
+            names = names.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            if (names.Count > MaxTags)
+            {
+                throw new McpToolException($"At most {MaxTags} tags per call.");
+            }
 
+            if (names.Any(n => n.Length > MaxTagLength))
+            {
+                throw new McpToolException($"Tag names can be at most {MaxTagLength} characters.");
+            }
+
+            PlannedExtraChanges = CountMissing(Api.Database.Tags, names);
+
+            // Tags are created on first use, and removed again if no game ended up with them.
+            List<Guid> tagIds = null;
             return game =>
             {
+                if (tagIds == null)
+                {
+                    tagIds = names.Select(name => GetOrCreate(Api.Database.Tags, "tag", name)).Distinct().ToList();
+                }
+
                 var missing = tagIds.Where(id => game.TagIds?.Contains(id) != true).ToList();
                 if (missing.Count == 0)
                 {
@@ -76,10 +98,11 @@ namespace PlayniteMcp.Tools
             };
         }
     }
-
     public class RemoveTagsTool : WriteTool
     {
-        public RemoveTagsTool(IPlayniteAPI api) : base(api) { }
+        public RemoveTagsTool(IPlayniteAPI api, WriteGate gate = null) : base(api, gate) { }
+
+        protected override JToken ValueOf(Game game) => Ids(game.TagIds);
 
         public override string Name => "remove_tags";
 
@@ -110,7 +133,9 @@ namespace PlayniteMcp.Tools
 
     public class SetFavoriteTool : WriteTool
     {
-        public SetFavoriteTool(IPlayniteAPI api) : base(api) { }
+        public SetFavoriteTool(IPlayniteAPI api, WriteGate gate = null) : base(api, gate) { }
+
+        protected override JToken ValueOf(Game game) => new JValue(game.Favorite);
 
         public override string Name => "set_favorite";
 
@@ -139,7 +164,9 @@ namespace PlayniteMcp.Tools
 
     public class SetHiddenTool : WriteTool
     {
-        public SetHiddenTool(IPlayniteAPI api) : base(api) { }
+        public SetHiddenTool(IPlayniteAPI api, WriteGate gate = null) : base(api, gate) { }
+
+        protected override JToken ValueOf(Game game) => new JValue(game.Hidden);
 
         public override string Name => "set_hidden";
 
@@ -169,7 +196,9 @@ namespace PlayniteMcp.Tools
 
     public class SetUserScoreTool : WriteTool
     {
-        public SetUserScoreTool(IPlayniteAPI api) : base(api) { }
+        public SetUserScoreTool(IPlayniteAPI api, WriteGate gate = null) : base(api, gate) { }
+
+        protected override JToken ValueOf(Game game) => game.UserScore == null ? JValue.CreateNull() : new JValue(game.UserScore.Value);
 
         public override string Name => "set_user_score";
 
@@ -209,7 +238,12 @@ namespace PlayniteMcp.Tools
     {
         private const int MaxLength = 5000;
 
-        public AppendNoteTool(IPlayniteAPI api) : base(api) { }
+        public AppendNoteTool(IPlayniteAPI api, WriteGate gate = null) : base(api, gate) { }
+
+        // Appending is not idempotent: a retried call would add the text again to every game a filter matched.
+        protected override bool SupportsFilter => false;
+
+        protected override JToken ValueOf(Game game) => (JToken)game.Notes ?? JValue.CreateNull();
 
         public override string Name => "append_note";
 

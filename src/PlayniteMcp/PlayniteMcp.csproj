@@ -3,10 +3,11 @@
   <PropertyGroup>
     <TargetFramework>net462</TargetFramework>
     <UseWPF>true</UseWPF>
-    <LangVersion>latest</LangVersion>
+    <!-- Pinned: "latest" follows the installed SDK, so CI and local builds would compile different C# versions. -->
+    <LangVersion>12</LangVersion>
     <RootNamespace>PlayniteMcp</RootNamespace>
     <AssemblyName>PlayniteMcp</AssemblyName>
-    <Version>0.2.0</Version>
+    <Version>1.0.0</Version>
     <GenerateAssemblyInfo>true</GenerateAssemblyInfo>
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
     <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
@@ -18,7 +19,11 @@
     <PackageReference Include="PlayniteSDK" Version="6.18.0" ExcludeAssets="runtime" />
     <!-- Playnite ships Newtonsoft.Json 10.0.0.0; 10.0.3 has the same assembly version.
          NU1903 (deep nesting DoS) is mitigated by MaxDepth in McpHttpServer. -->
-    <PackageReference Include="Newtonsoft.Json" Version="10.0.3" ExcludeAssets="runtime" NoWarn="NU1903" />  </ItemGroup>
+    <PackageReference Include="Newtonsoft.Json" Version="10.0.3" ExcludeAssets="runtime" NoWarn="NU1903" />
+    <!-- ProtectedData (DPAPI) for the stored access tokens. -->
+    <Reference Include="System.Security" />
+    <Reference Include="System.Numerics" />
+  </ItemGroup>
 
   <ItemGroup>
     <None Include="extension.yaml" CopyToOutputDirectory="PreserveNewest" />

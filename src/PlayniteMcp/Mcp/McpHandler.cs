@@ -19,31 +19,81 @@ namespace PlayniteMcp.Mcp
             "Modifications are disabled. Ask the user to enable \"Allow modifications\" in Playnite: " +
             "Add-ons > Extensions settings > Generic > Playnite MCP Server, then save. No changes were made.";
 
+        public const string ReadOnlyAccessMessage =
+            "This connection uses the read-only access token, so it cannot change the library. " +
+            "Use the full-access token from the Playnite MCP Server settings to make changes. No changes were made.";
+
+        private const string ReadOnlyAccessNote = "[Disabled: this connection uses the read-only access token.] ";
+
         private const string WritesDisabledNote =
             "[Disabled: requires \"Allow modifications\" in the Playnite MCP Server extension settings.] ";
+
+        public const string GameControlDisabledMessage =
+            "Game control is disabled. Ask the user to enable \"Allow game control\" in Playnite: " +
+            "Add-ons > Extensions settings > Generic > Playnite MCP Server, then save. Nothing was installed, uninstalled or started.";
+
+        public const string GameControlAndWritesDisabledMessage =
+            "Game control is disabled. Ask the user to enable both \"Allow modifications\" and \"Allow game control\" in Playnite: " +
+            "Add-ons > Extensions settings > Generic > Playnite MCP Server, then save. Nothing was installed, uninstalled or started.";
+
+        private const string GameControlDisabledNote =
+            "[Disabled: requires \"Allow game control\" in the Playnite MCP Server extension settings.] ";
+
+        private const string GameControlAndWritesDisabledNote =
+            "[Disabled: requires \"Allow modifications\" and \"Allow game control\" in the Playnite MCP Server extension settings.] ";
 
         private readonly string serverVersion;
         private readonly string instructions;
         private readonly bool allowWrites;
+        private readonly bool allowGameControl;
         private readonly Dictionary<string, IMcpTool> tools;
 
-        public McpHandler(string serverVersion, string instructions, bool allowWrites, IEnumerable<IMcpTool> tools)
+        public McpHandler(string serverVersion, string instructions, bool allowWrites, IEnumerable<IMcpTool> tools, bool allowGameControl = false)
         {
             this.serverVersion = serverVersion;
             this.instructions = instructions;
             this.allowWrites = allowWrites;
+            this.allowGameControl = allowGameControl;
             this.tools = tools.ToDictionary(t => t.Name);
+        }
+
+        /// <summary>Why a tool is disabled for this connection, as a note before its description; null when it can run.</summary>
+        private string DisabledNote(IMcpTool tool, bool canWrite)
+        {
+            if (!(tool is IMcpWriteTool))
+            {
+                return null;
+            }
+
+            if (!canWrite)
+            {
+                return ReadOnlyAccessNote;
+            }
+
+            var control = tool is IMcpGameControlTool;
+            if (!allowWrites)
+            {
+                return control && !allowGameControl ? GameControlAndWritesDisabledNote : WritesDisabledNote;
+            }
+
+            return control && !allowGameControl ? GameControlDisabledNote : null;
         }
 
         /// <summary>
         /// Handles a single JSON-RPC message. Returns the response object, or null for notifications.
         /// </summary>
-        public JObject Handle(JObject message)
+        /// <param name="canWrite">False for connections that authenticated with the read-only token.</param>
+        public JObject Handle(JObject message, bool canWrite = true)
         {
             var id = message["id"];
-            var method = message.Value<string>("method");
             var isNotification = id == null;
+            var methodToken = message["method"];
+            if (methodToken != null && methodToken.Type != JTokenType.String)
+            {
+                return isNotification ? null : Error(id, -32600, "Invalid request: method must be a string");
+            }
 
+            var method = (string)methodToken;
             if (method == null)
             {
                 // A response from the client (we never send requests) - nothing to do.
@@ -61,13 +111,13 @@ namespace PlayniteMcp.Mcp
                 switch (method)
                 {
                     case "initialize":
-                        return Result(id, Initialize(parameters));
+                        return Result(id, Initialize(parameters, canWrite));
                     case "ping":
                         return Result(id, new JObject());
                     case "tools/list":
-                        return Result(id, ListTools());
+                        return Result(id, ListTools(canWrite));
                     case "tools/call":
-                        return Result(id, CallTool(parameters));
+                        return Result(id, CallTool(parameters, canWrite));
                     default:
                         return Error(id, -32601, $"Method not found: {method}");
                 }
@@ -83,9 +133,9 @@ namespace PlayniteMcp.Mcp
             }
         }
 
-        private JObject Initialize(JObject parameters)
+        private JObject Initialize(JObject parameters, bool canWrite)
         {
-            var requested = parameters.Value<string>("protocolVersion");
+            var requested = parameters["protocolVersion"]?.Type == JTokenType.String ? (string)parameters["protocolVersion"] : null;
             var version = supportedProtocolVersions.Contains(requested) ? requested : supportedProtocolVersions[0];
 
             return new JObject
@@ -100,21 +150,20 @@ namespace PlayniteMcp.Mcp
                     ["name"] = "playnite",
                     ["version"] = serverVersion
                 },
-                ["instructions"] = instructions
+                ["instructions"] = canWrite ? instructions : instructions + " This connection uses the read-only access token: write tools will refuse to run."
             };
         }
 
-        private JObject ListTools()
+        private JObject ListTools(bool canWrite)
         {
             var list = new JArray();
             foreach (var tool in tools.Values)
             {
                 // Write tools stay listed when disabled so the model can tell the user how to enable them.
-                var disabled = tool is IMcpWriteTool && !allowWrites;
                 list.Add(new JObject
                 {
                     ["name"] = tool.Name,
-                    ["description"] = disabled ? WritesDisabledNote + tool.Description : tool.Description,
+                    ["description"] = DisabledNote(tool, canWrite) + tool.Description,
                     // Tools share one schema instance; adding it to the array would re-parent it.
                     ["inputSchema"] = tool.InputSchema.DeepClone(),
                     ["annotations"] = new JObject { ["readOnlyHint"] = !(tool is IMcpWriteTool) }
@@ -124,20 +173,43 @@ namespace PlayniteMcp.Mcp
             return new JObject { ["tools"] = list };
         }
 
-        private JObject CallTool(JObject parameters)
+        private JObject CallTool(JObject parameters, bool canWrite)
         {
-            var name = parameters.Value<string>("name");
+            var nameToken = parameters["name"];
+            if (nameToken != null && nameToken.Type != JTokenType.String && nameToken.Type != JTokenType.Null)
+            {
+                throw new JsonRpcException(-32602, "Invalid params: 'name' must be a string.");
+            }
+
+            var name = (string)nameToken;
             if (name == null || !tools.TryGetValue(name, out var tool))
             {
                 throw new JsonRpcException(-32602, $"Unknown tool: {name}");
             }
 
-            if (tool is IMcpWriteTool && !allowWrites)
+            if (tool is IMcpWriteTool && !canWrite)
             {
-                return ToolResult(WritesDisabledMessage, isError: true);
+                return ToolResult(ReadOnlyAccessMessage, isError: true);
             }
 
-            var arguments = parameters["arguments"] as JObject ?? new JObject();
+            if (tool is IMcpGameControlTool && !allowGameControl)
+            {
+                return ToolResult(allowWrites ? GameControlDisabledMessage : GameControlAndWritesDisabledMessage, isError: true);
+            }
+
+            if (tool is IMcpWriteTool && !allowWrites)
+            {
+                return ToolResult(tool is IMcpGameControlTool ? GameControlAndWritesDisabledMessage : WritesDisabledMessage, isError: true);
+            }
+
+            // A non-object here must not fall back to {}: the tool would run as if no filter was given.
+            var argumentsToken = parameters["arguments"];
+            if (argumentsToken != null && argumentsToken.Type != JTokenType.Null && argumentsToken.Type != JTokenType.Object)
+            {
+                throw new JsonRpcException(-32602, "Invalid params: 'arguments' must be an object.");
+            }
+
+            var arguments = argumentsToken as JObject ?? new JObject();
 
             // Report typos instead of silently ignoring a filter the model thinks it applied.
             var known = (tool.InputSchema["properties"] as JObject)?.Properties().Select(p => p.Name).ToList() ?? new List<string>();

@@ -4,6 +4,8 @@
 
 # Playnite MCP Server
 
+> **Fork of [tinonitsoft/playnite-mcp](https://github.com/tinonitsoft/playnite-mcp).** It has its own add-on ID (`PlayniteMcpFork_91541e68-421b-45d8-9e16-aa33d1ff269b`), so Playnite treats it as a separate add-on and never offers upstream's updates over it. Don't run it alongside upstream: both default to port 39821.
+
 A [Playnite](https://playnite.link) extension that runs a local [Model Context Protocol](https://modelcontextprotocol.io) (MCP) server, so AI assistants such as Claude Code, Claude Desktop, LM Studio or Open WebUI can search and organize your game library live.
 
 Ask things like:
@@ -12,132 +14,52 @@ Ask things like:
 - *"Recommend an unplayed RPG from my backlog with a critic score above 85."*
 - *"What have I played in the last two weeks, and for how long?"*
 - *"Which of my installed games haven't I touched in a year?"*
-- *"Tag everything by FromSoftware as 'Soulslike'."* (requires write access, see below)
+- *"Tag everything by FromSoftware as 'Soulslike'."* (requires [write access](docs/how-to/allow-changes.md))
 
 ## Features
 
 - **Live access:** the assistant queries Playnite's database directly, so answers always reflect your current library.
 - **Built for large libraries:** search supports filters, sorting and paging and returns compact rows, so thousands of games don't flood the assistant's context.
-- **Local and authenticated:** the server listens on `127.0.0.1` only and requires an access token.
-- **Read-only by default:** write tools exist but refuse to run until you enable *Allow modifications*. While writes are off, the assistant tells you how to turn them on instead of claiming it can't do it.
+- **Local and authenticated:** by default the server listens on `127.0.0.1` only, and every request needs an access token. A *Listen addresses* setting can also open it to another network, such as a tailnet, with read tools only by default. A separate read-only token gives clients the read tools and nothing else.
+- **Read-only by default:** write tools exist but refuse to run until you enable *Allow modifications*. While writes are off, the assistant tells you how to turn them on instead of claiming it can't do it. Installing, uninstalling and starting games needs a second setting, *Allow game control*.
 
 ## Similar projects
 
 - **[Playnite Bridge](https://github.com/rollacode/playnite-bridge)** is a much broader plugin: a REST API with 50+ endpoints (including launching, installing and deleting games, and running arbitrary C# inside Playnite), library sync across PCs, artwork sync and Xbox-button integration for handhelds. AI assistants use it through a pasted "skill" text or a generated config. Choose it if you want automation and multi-PC sync.
 - **[nonnname/playnite-mcp](https://github.com/nonnname/playnite-mcp)** is another native MCP server, with list, search, details and game launching, and no authentication or write tools.
 
-This extension stays deliberately narrow: a native MCP server for asking about and organizing your library, with token authentication, writes off by default, no code execution and no game launching, plus a health check that tells you when a library integration has stopped importing.
+This extension stays deliberately narrow: a native MCP server for asking about and organizing your library, with token authentication, writes off by default, no code execution, and installing, uninstalling and starting games behind a separate setting that is off by default, plus a health check that tells you when a library integration has stopped importing.
 
 ## Installation
 
-1. Download the latest `.pext` file from [Releases](https://github.com/tinonitsoft/playnite-mcp/releases).
+1. Build a package with `./scripts/pack.ps1` (see [Build from source](docs/how-to/build-from-source.md)); it is written to `dist/`.
 2. Double-click it, or drag it onto the Playnite window, and confirm the installation.
 3. Restart Playnite.
 
 Requires a current Playnite 10 release (SDK 6.18 or newer).
 
-## Connecting an assistant
+## Getting started
 
-Open **Playnite > Add-ons > Extensions settings > Generic > Playnite MCP Server**. The settings page shows the server status and ready-to-copy configuration for each client, including your port and access token.
-
-### Claude Code
-
-Run the command from the settings page. It looks like this:
+Open **Playnite > Add-ons > Extensions settings > Generic > Playnite MCP Server**. The settings page shows the server status and ready-to-copy configuration for each client. For Claude Code it's one command:
 
 ```sh
 claude mcp add --transport http --scope user playnite http://127.0.0.1:39821/mcp --header "Authorization: Bearer YOUR_TOKEN"
 ```
 
-`--scope user` makes the server available in all your projects. Check the connection with `claude mcp get playnite`.
+New to it? Follow the tutorial, [Your first conversation with your library](docs/tutorials/first-conversation.md).
 
-### Claude Desktop
+## Documentation
 
-Claude Desktop starts local servers as processes, so it connects through the [`mcp-remote`](https://www.npmjs.com/package/mcp-remote) bridge. This requires [Node.js](https://nodejs.org) 18 or newer. Open **Settings > Developer > Edit Config**, add the snippet from the settings page to `claude_desktop_config.json`, and restart Claude Desktop:
+The [documentation](docs/README.md) follows the [Diátaxis](https://diataxis.fr/) framework:
 
-```json
-{
-  "mcpServers": {
-    "playnite": {
-      "command": "npx",
-      "args": ["-y", "mcp-remote", "http://127.0.0.1:39821/mcp", "--header", "Authorization:${AUTH_HEADER}"],
-      "env": { "AUTH_HEADER": "Bearer YOUR_TOKEN" }
-    }
-  }
-}
-```
+- **Tutorial:** [Your first conversation with your library](docs/tutorials/first-conversation.md)
+- **How-to guides:** [connect a client](docs/how-to/connect-a-client.md), [allow changes](docs/how-to/allow-changes.md), [change many games at once](docs/how-to/change-many-games.md), [undo a change](docs/how-to/undo-a-change.md), [install and uninstall games](docs/how-to/install-games.md), [reach the server from other machines](docs/how-to/reach-from-other-machines.md), [replace a leaked token](docs/how-to/replace-a-token.md), [troubleshoot](docs/how-to/troubleshoot.md), [build from source](docs/how-to/build-from-source.md)
+- **Reference:** [tools](docs/reference/tools.md), [settings](docs/reference/settings.md), [HTTP endpoint](docs/reference/http-endpoint.md), [files and logs](docs/reference/files.md)
+- **Explanation:** [security model](docs/explanation/security-model.md), [how bulk changes stay safe](docs/explanation/safe-bulk-changes.md), [how Steam installs work](docs/explanation/steam-installs.md), [listening on the network](docs/explanation/listening-on-the-network.md), [using Playnite's internals](docs/explanation/playnite-internals.md)
 
-Keep `Authorization:${AUTH_HEADER}` exactly as written: `mcp-remote` fills in the variable itself, and leaving out the space avoids argument quoting problems on Windows.
+## Privacy
 
-### LM Studio, Cursor and other `mcp.json` clients
-
-Clients that support HTTP servers in an `mcp.json` file (for LM Studio: **Program > Install > Edit mcp.json**) take this form:
-
-```json
-{
-  "mcpServers": {
-    "playnite": {
-      "url": "http://127.0.0.1:39821/mcp",
-      "headers": { "Authorization": "Bearer YOUR_TOKEN" }
-    }
-  }
-}
-```
-
-### Open WebUI
-
-Add an MCP server of type *Streamable HTTP* with the URL `http://127.0.0.1:39821/mcp` and bearer authentication with your token. This only works if Open WebUI runs directly on the same Windows machine. A Docker container can't reach a server that listens on `127.0.0.1` of the host.
-
-## Tools
-
-### Read
-
-| Tool | Description |
-|---|---|
-| `get_library_stats` | Total, installed, hidden and favorite counts, total playtime, and counts by source, platform and completion status. |
-| `search_games` | Filter by name, source, platform, genre, tag, feature, completion status, developer, publisher, series, category, installed/favorite/hidden, playtime, last played, release year and user/critic/community score. Sort by name, playtime, last played, added, release date or score, with paging. Extra fields on request. |
-| `get_game` | Full details for up to 25 games: description as plain text, notes, developers, publishers, series, tags, features, release date, scores, links and install info. |
-| `list_values` | The values used in your library for a field (genres, tags, sources, ...) with game counts, so the assistant uses your exact names. |
-| `get_recently_played` | Games by last played date, optionally within the last N days. |
-| `get_most_played` | Games by playtime. |
-| `get_library_health` | Problems Playnite only reports quietly: library integrations whose latest import failed (for example an expired Steam login), add-ons with updates available, current notifications, and when each source last recorded play. The server asks assistants to run it once per conversation and mention problems only when there are any. |
-
-### Write (require *Allow modifications*)
-
-Each write tool takes up to 200 game ids and reports which games were updated, unchanged or not found. Changes are logged to Playnite's `extensions.log`.
-
-| Tool | Description |
-|---|---|
-| `set_completion_status` | Set the completion status (Playing, Beaten, Completed, ...). |
-| `add_tags` / `remove_tags` | Add tags (missing ones are created) or remove them. |
-| `set_favorite` / `set_hidden` | Mark or unmark games as favorite or hidden. |
-| `set_user_score` | Set your own score (0-100) or clear it. |
-| `append_note` | Add text to a game's notes, keeping the existing notes. |
-
-## Privacy and security
-
-- The server only accepts connections from this computer (`127.0.0.1`). Every request needs the access token, and requests from web pages on other origins are rejected.
-- **The assistant decides what it reads, and with a cloud model that data is sent to the model provider.** That can include game names, playtime, notes and other library data. Use a local model (LM Studio, Ollama with Open WebUI, ...) if you want everything to stay on your machine.
-- `get_library_health` reads Playnite's `extensions.log` and, unless called with `check_updates: false`, asks the Playnite add-on database (`api.playnite.link`) for the latest version of each installed add-on, the same request Playnite makes for its own update check. Results are cached for 6 hours.
-- If the token leaks, click *Regenerate* in the settings, save, and update your clients.
-
-## Troubleshooting
-
-- **The server doesn't start:** Playnite shows a notification, and the settings page shows the error. This is usually a port already used by another program; pick a different port.
-- **A client still shows write tools as disabled after you enabled them:** clients cache the tool list. Reconnect (in Claude Code: `/mcp`) or restart the client.
-- **Logs:** `%APPDATA%\Playnite\extensions.log`, lines starting with `PlayniteMcp`.
-
-## Building from source
-
-Requires the .NET SDK 8 or newer. Visual Studio isn't needed; the project targets .NET Framework 4.6.2 through reference assemblies from NuGet.
-
-```powershell
-dotnet build src/PlayniteMcp/PlayniteMcp.csproj    # build
-./scripts/deploy.ps1 -Restart                      # build, copy into Playnite's Extensions folder, restart Playnite
-./scripts/pack.ps1                                 # build a Release version and pack it into dist/*.pext
-```
-
-`manifests/` contains the installer manifest and the add-on database manifest.
-
+**The assistant decides what it reads, and with a cloud model that data is sent to the model provider**: game names, playtime, notes and other library data. Use a local model (LM Studio, Ollama with Open WebUI, ...) if everything must stay on your machine. See the [security model](docs/explanation/security-model.md).
 ## License
 
 [MIT](LICENSE)

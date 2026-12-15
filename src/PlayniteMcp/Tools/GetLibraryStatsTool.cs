@@ -29,7 +29,7 @@ namespace PlayniteMcp.Tools
 
         public object Execute(JObject arguments)
         {
-            var games = api.Database.Games.ToList();
+            var games = LibraryIndex.Snapshot(api.Database.Games);
 
             return new
             {
@@ -39,7 +39,7 @@ namespace PlayniteMcp.Tools
                 favorites = games.Count(g => g.Favorite),
                 total_playtime_hours = Hours(games.Aggregate(0UL, (sum, g) => sum + g.Playtime)),
                 by_source = CountBy(games.Select(g => g.Source?.Name ?? "(none)")),
-                by_platform = CountBy(games.SelectMany(g => g.Platforms?.Count > 0 ? g.Platforms.Select(p => p.Name) : new[] { "(none)" })),
+                by_platform = CountBy(games.SelectMany(g => g.Platforms?.Count > 0 ? g.Platforms.Select(p => string.IsNullOrEmpty(p?.Name) ? "(unnamed)" : p.Name) : new[] { "(none)" })),
                 by_completion_status = CountBy(games.Select(g => g.CompletionStatus?.Name ?? "(none)"))
             };
         }

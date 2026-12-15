@@ -56,7 +56,20 @@ namespace PlayniteMcp.Tools
                 throw new McpToolException($"'{name}' must be a number.");
             }
 
-            return token.Value<double>();
+            // Integers wider than 64 bits are parsed as BigInteger, which Value<double>() cannot convert.
+            if (((JValue)token).Value is System.Numerics.BigInteger big)
+            {
+                return (double)big;
+            }
+
+            var number = token.Value<double>();
+            if (double.IsNaN(number) || double.IsInfinity(number))
+            {
+                // Newtonsoft accepts NaN and Infinity literals; as a filter they would silently match nothing.
+                throw new McpToolException($"'{name}' must be a finite number.");
+            }
+
+            return number;
         }
 
         public static int Int(JObject args, string name, int defaultValue, int min, int max)

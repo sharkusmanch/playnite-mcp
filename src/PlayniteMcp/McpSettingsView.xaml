@@ -4,6 +4,9 @@
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
              mc:Ignorable="d" d:DesignWidth="600">
+    <UserControl.Resources>
+        <BooleanToVisibilityConverter x:Key="Visible" />
+    </UserControl.Resources>
     <ScrollViewer VerticalScrollBarVisibility="Auto">
         <StackPanel Margin="20">
             <CheckBox Content="Enable MCP server" IsChecked="{Binding Enabled}" />
@@ -19,13 +22,14 @@
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
                 </Grid.RowDefinitions>
 
                 <TextBlock Text="Port:" VerticalAlignment="Center" Margin="0,0,10,0" />
                 <TextBox Grid.Column="1" Width="100" HorizontalAlignment="Left"
                          Text="{Binding Port, UpdateSourceTrigger=PropertyChanged}" />
 
-                <TextBlock Grid.Row="1" Text="Access token:" VerticalAlignment="Center" Margin="0,10,10,0" />
+                <TextBlock Grid.Row="1" Text="Full-access token:" VerticalAlignment="Center" Margin="0,10,10,0" />
                 <TextBox Grid.Row="1" Grid.Column="1" Margin="0,10,0,0" IsReadOnly="True"
                          Text="{Binding Token, Mode=OneWay}" />
                 <Button Grid.Row="1" Grid.Column="2" Content="Copy" Margin="10,10,0,0"
@@ -33,11 +37,64 @@
                 <Button Grid.Row="1" Grid.Column="3" Content="Regenerate" Margin="10,10,0,0"
                         Command="{Binding RegenerateTokenCommand}"
                         ToolTip="Creates a new token. Clients using the old one must be updated." />
+
+                <TextBlock Grid.Row="2" Text="Read-only token:" VerticalAlignment="Center" Margin="0,10,10,0" />
+                <TextBox Grid.Row="2" Grid.Column="1" Margin="0,10,0,0" IsReadOnly="True"
+                         Text="{Binding ReadOnlyToken, Mode=OneWay}" />
+                <Button Grid.Row="2" Grid.Column="2" Content="Copy" Margin="10,10,0,0"
+                        Command="{Binding CopyReadOnlyTokenCommand}" />
+                <Button Grid.Row="2" Grid.Column="3" Content="Regenerate" Margin="10,10,0,0"
+                        Command="{Binding RegenerateReadOnlyTokenCommand}"
+                        ToolTip="Creates a new read-only token. Clients using the old one must be updated." />
             </Grid>
+            <TextBlock Margin="0,6,0,0" TextWrapping="Wrap" Opacity="0.75"
+                       Text="Clients using the read-only token can only use read tools, even when modifications are allowed. Tokens are stored encrypted for your Windows account." />
+            <StackPanel Orientation="Horizontal" Margin="0,20,0,0">
+                <TextBlock Text="Listen addresses:" VerticalAlignment="Center" Margin="0,0,10,0" />
+                <TextBox Width="260" Text="{Binding ListenAddress, UpdateSourceTrigger=PropertyChanged}" />
+            </StackPanel>
+            <TextBlock Margin="0,6,0,0" TextWrapping="Wrap" Opacity="0.75"
+                       Text="127.0.0.1 (this PC) is always included. Add IPv4 addresses of this PC, separated by commas, to let other machines on those networks connect, e.g. 127.0.0.1, 100.64.0.1 for a Tailscale address. * listens on every network interface, including your LAN. If an address is not available (e.g. Tailscale is not connected yet), the server keeps running on this PC and tries that address again every minute." />
+            <StackPanel Visibility="{Binding IsRemote, Converter={StaticResource Visible}}">
+                <TextBlock Margin="0,8,0,0" TextWrapping="Wrap" Text="{Binding RemoteEndpoints, StringFormat='Other machines connect to: {0}'}" />
+                <TextBlock Margin="0,8,0,0" TextWrapping="Wrap" FontWeight="Bold"
+                           Text="Plain HTTP sends the token unencrypted, so prefer an encrypted network such as Tailscale. Other machines only get read tools unless you allow full access below." />
+                <CheckBox Content="Allow full access from other machines" IsChecked="{Binding AllowRemoteFullAccess}" Margin="0,8,0,0" />
+                <TextBlock Margin="0,4,0,0" TextWrapping="Wrap" Opacity="0.75"
+                           Text="When off, the full-access token is refused from other machines; they use the read-only token. When on, they can use every tool this PC can, within the settings above." />
+                <TextBlock Margin="0,8,0,4" TextWrapping="Wrap" Opacity="0.75"
+                           Text="Windows only lets Playnite listen on these addresses after a one-time URL reservation per address, and once the port has one, 127.0.0.1 needs one too. Run in an administrator terminal, then restart Playnite:" />
+                <DockPanel>
+                    <Button DockPanel.Dock="Right" Content="Copy" Margin="10,0,0,0" VerticalAlignment="Top" Command="{Binding CopyUrlAclCommand}" />
+                    <TextBox IsReadOnly="True" TextWrapping="Wrap" Text="{Binding UrlAclCommand, Mode=OneWay}" />
+                </DockPanel>
+                <TextBlock Margin="0,8,0,4" TextWrapping="Wrap" Opacity="0.75"
+                           Text="and let the port through Windows Firewall (administrator PowerShell; the rule only admits the tailnet for Tailscale addresses, otherwise private networks):" />
+                <DockPanel>
+                    <Button DockPanel.Dock="Right" Content="Copy" Margin="10,0,0,0" VerticalAlignment="Top" Command="{Binding CopyFirewallCommand}" />
+                    <TextBox IsReadOnly="True" TextWrapping="Wrap" Text="{Binding FirewallCommand, Mode=OneWay}" />
+                </DockPanel>
+            </StackPanel>
 
             <CheckBox Content="Allow modifications" IsChecked="{Binding AllowModifications}" Margin="0,20,0,0" />
             <TextBlock Margin="0,6,0,0" TextWrapping="Wrap" Opacity="0.75"
                        Text="Lets connected AI assistants change completion status, tags, favorite and hidden flags, user score and notes. When off, assistants still see these tools, but they refuse to run and tell the assistant to ask you to enable this option." />
+            <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
+                <TextBlock Text="Most game changes per hour:" VerticalAlignment="Center" Margin="0,0,10,0" />
+                <TextBox Width="80" Text="{Binding MaxChangesPerHour, UpdateSourceTrigger=PropertyChanged}" />
+            </StackPanel>
+            <TextBlock Margin="0,6,0,0" TextWrapping="Wrap" Opacity="0.75"
+                       Text="0 means no limit. A call that could go over the limit is refused before anything changes. Every change is recorded with its old value in changes.jsonl in this extension's data folder." />
+
+            <CheckBox Content="Allow game control (install, uninstall, start)" IsChecked="{Binding AllowGameControl}" Margin="0,20,0,0" />
+            <TextBlock Margin="0,6,0,0" TextWrapping="Wrap" Opacity="0.75"
+                       Text="Lets connected AI assistants install, uninstall and start games on this PC. Needs &quot;Allow modifications&quot; too, and the full-access token. Steam games are installed and uninstalled silently through the running Steam client (an unofficial method); other launchers may show a dialog here that someone has to confirm. Uninstalling deletes the game's files. When off, assistants still see these tools, but they refuse to run and tell the assistant to ask you to enable this option." />
+            <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
+                <TextBlock Text="Default Steam library:" VerticalAlignment="Center" Margin="0,0,10,0" />
+                <TextBox Width="220" Text="{Binding DefaultSteamLibrary, UpdateSourceTrigger=PropertyChanged}" />
+            </StackPanel>
+            <TextBlock Margin="0,6,0,0" TextWrapping="Wrap" Opacity="0.75"
+                       Text="Where Steam games go when the assistant does not name a library: a drive letter (E) or a Steam library folder (E:\SteamLibrary). Empty: the Steam library with the most free space. It must be a library Steam already has (Steam > Settings > Storage); if it is missing, installs without a library are refused." />
 
             <TextBlock Text="Claude Code" FontWeight="Bold" Margin="0,25,0,6" />
             <TextBlock TextWrapping="Wrap" Opacity="0.75" Margin="0,0,0,6"
@@ -69,7 +126,7 @@
             </DockPanel>
 
             <TextBlock Margin="0,20,0,0" TextWrapping="Wrap" Opacity="0.75"
-                       Text="Changes take effect when you save. The server only listens on this computer (127.0.0.1)." />
+                       Text="Changes take effect when you save." />
         </StackPanel>
     </ScrollViewer>
 </UserControl>

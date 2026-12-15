@@ -1,0 +1,69 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  # Weekly: checks the newest Playnite release, so a Playnite update that breaks update_library shows up without a push.
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    # The plugin targets .NET Framework 4.6.2 and the tests run on it, so this needs Windows.
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # pinned: the Playnite version the extension is built and tested for. latest: the newest release.
+        playnite: [pinned, latest]
+    env:
+      PLAYNITE_PINNED: "10.67"
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Pick Playnite version
+        id: version
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $version = if ('${{ matrix.playnite }}' -eq 'pinned') { $env:PLAYNITE_PINNED } else {
+            gh release view --repo JosefNemec/Playnite --json tagName --jq .tagName }
+          "version=$version" >> $env:GITHUB_OUTPUT
+          "Playnite $version"
+
+      - name: Cache Playnite
+        id: cache
+        uses: actions/cache@v4
+        with:
+          path: playnite
+          key: playnite-${{ steps.version.outputs.version }}
+
+      # update_library uses Playnite's own code (not the SDK); the contract test reads Playnite.dll to check it is still there.
+      - name: Download Playnite
+        if: steps.cache.outputs.cache-hit != 'true'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $version = '${{ steps.version.outputs.version }}'
+          gh release download $version --repo JosefNemec/Playnite --pattern "$version.7z" --dir download
+          7z e "download/$version.7z" Playnite.dll Playnite.SDK.dll -oplaynite -r -y | Out-Null
+          if (-not (Test-Path playnite/Playnite.dll)) { throw "Playnite.dll not found in $version.7z" }
+
+      - name: Build
+        run: dotnet build src/PlayniteMcp/PlayniteMcp.csproj -c Release -warnaserror
+
+      - name: Test
+        shell: pwsh
+        run: |
+          $env:PLAYNITE_DIR = Join-Path $PWD 'playnite'
+          $env:PLAYNITEMCP_REQUIRE_PLAYNITE = '1'
+          # The latest-release job only needs the checks that depend on Playnite itself.
+          $filter = if ('${{ matrix.playnite }}' -eq 'latest') { @('--filter', 'FullyQualifiedName~PlayniteInternalsContractTests') } else { @() }
+          dotnet test tests/PlayniteMcp.Tests -c Release --logger "console;verbosity=normal" @filter
