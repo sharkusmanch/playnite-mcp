@@ -79,7 +79,23 @@ namespace PlayniteMcp.Tests
         }
 
         public T Add(string itemName) => Add(itemName, (i, n) => string.Equals(i.Name, n, StringComparison.InvariantCultureIgnoreCase));
-        public void Add(T item) { items.Add(item); ThrowAfterChange?.Invoke(); }
+        /// <summary>The thread of every Add(item) and Remove(id) call.</summary>
+        public List<Thread> ChangeThreads { get; } = new List<Thread>();
+
+        /// <summary>When it returns true for an item, Add throws as if saving it failed.</summary>
+        public Func<T, bool> FailAdd { get; set; } = _ => false;
+
+        public void Add(T item)
+        {
+            ChangeThreads.Add(Thread.CurrentThread);
+            if (FailAdd(item))
+            {
+                throw new System.IO.IOException("Disk full");
+            }
+
+            items.Add(item);
+            ThrowAfterChange?.Invoke();
+        }
         public void Add(IEnumerable<T> newItems) => items.AddRange(newItems);
         /// <summary>When it returns true for an item, Update throws as if saving it failed.</summary>
         public Func<T, bool> FailUpdate { get; set; } = _ => false;
@@ -145,6 +161,7 @@ namespace PlayniteMcp.Tests
 
         public bool Remove(Guid id)
         {
+            ChangeThreads.Add(Thread.CurrentThread);
             var item = Get(id);
             if (item != null && FailRemove(item))
             {
@@ -313,6 +330,8 @@ namespace PlayniteMcp.Tests
             Api.MainView.UIDispatcher.Returns(UiThread.Dispatcher);
             Api.MainView.GetSortedFilterPresets().Returns(_ => FilterPresets.OrderBy(p => p.Name, StringComparer.OrdinalIgnoreCase).ToList());
             Api.MainView.GetActiveFilterPreset().Returns(_ => ActivePreset);
+            // Like Playnite: the applied preset (or none) becomes the active one.
+            Api.MainView.When(v => v.ApplyFilterPreset(Arg.Any<FilterPreset>())).Do(call => ActivePreset = call.ArgAt<FilterPreset>(0)?.Id ?? Guid.Empty);
             Api.Notifications.Messages.Returns(Messages);
             databaseReference.SetValue(null, db);
         }
