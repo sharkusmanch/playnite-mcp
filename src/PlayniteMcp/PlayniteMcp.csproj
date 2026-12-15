@@ -21,6 +21,7 @@
     <PackageReference Include="Newtonsoft.Json" Version="10.0.3" ExcludeAssets="runtime" NoWarn="NU1903" />
     <!-- ProtectedData (DPAPI) for the stored access tokens. -->
     <Reference Include="System.Security" />
+    <Reference Include="System.Numerics" />
   </ItemGroup>
 
   <ItemGroup>

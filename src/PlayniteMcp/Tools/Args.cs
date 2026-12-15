@@ -56,6 +56,12 @@ namespace PlayniteMcp.Tools
                 throw new McpToolException($"'{name}' must be a number.");
             }
 
+            // Integers wider than 64 bits are parsed as BigInteger, which Value<double>() cannot convert.
+            if (((JValue)token).Value is System.Numerics.BigInteger big)
+            {
+                return (double)big;
+            }
+
             return token.Value<double>();
         }
 

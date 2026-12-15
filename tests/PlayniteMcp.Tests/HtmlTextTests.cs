@@ -21,9 +21,29 @@ namespace PlayniteMcp.Tests
             Assert.That(HtmlText.ToPlainText(html), Is.EqualTo(expected));
 
         [Test]
-        [KnownBug("HtmlText.cs:10 breaks lines only at closing tags, so text before an opening block tag runs into it")]
         public void ToPlainText_OpeningParagraphStartsANewLine() =>
             Assert.That(HtmlText.ToPlainText("Intro<p>Details</p>"), Is.EqualTo("Intro\nDetails"));
+
+        [Test]
+        public void ToPlainText_NestedBlocksGiveOneLineBreak() =>
+            Assert.That(HtmlText.ToPlainText("<div><p>One</p></div>\n<div><p>Two</p></div>"), Is.EqualTo("One\nTwo"));
+
+        [Test]
+        public void ToPlainText_PathologicalInputFinishesQuickly()
+        {
+            var inputs = new[]
+            {
+                string.Concat(System.Linq.Enumerable.Repeat("<script>", 20000)),
+                "a\n" + new string(' ', 200000) + "b",
+                string.Concat(System.Linq.Enumerable.Repeat("\n \t", 100000))
+            };
+            foreach (var input in inputs)
+            {
+                var watch = System.Diagnostics.Stopwatch.StartNew();
+                Assert.That(HtmlText.ToPlainText(input) ?? "", Does.Not.Contain("could not be converted"));
+                Assert.That(watch.Elapsed.TotalSeconds, Is.LessThan(5));
+            }
+        }
 
         [TestCase(null, 5, null)]
         [TestCase("12345", 5, "12345")]
@@ -33,7 +53,6 @@ namespace PlayniteMcp.Tests
             Assert.That(HtmlText.Truncate(text, max), Is.EqualTo(expected));
 
         [Test]
-        [KnownBug("HtmlText.cs:40 can cut a surrogate pair in half, which is sent as U+FFFD")]
         public void Truncate_DoesNotSplitASurrogatePair() =>
             Assert.That(char.IsHighSurrogate(HtmlText.Truncate("ab🎮cd", 3)[2]), Is.False);
     }

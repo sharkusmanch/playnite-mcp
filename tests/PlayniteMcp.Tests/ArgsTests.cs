@@ -73,7 +73,6 @@ namespace PlayniteMcp.Tests
             Fails(() => Args.Int(A(value), "x", 5, 1, 10), "'x' must be a whole number between 1 and 10.");
 
         [Test]
-        [KnownBug("Args.cs:59 cannot convert integers beyond 64 bits, so the client sees 'Object must implement IConvertible'")]
         public void Int_RejectsHugeIntegersLikeAnyOtherOutOfRangeValue() =>
             Fails(() => Args.Int(A("99999999999999999999999"), "x", 5, 1, 10), "'x' must be a whole number between 1 and 10.");
 
