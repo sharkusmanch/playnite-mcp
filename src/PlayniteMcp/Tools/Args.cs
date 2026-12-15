@@ -62,7 +62,14 @@ namespace PlayniteMcp.Tools
                 return (double)big;
             }
 
-            return token.Value<double>();
+            var number = token.Value<double>();
+            if (double.IsNaN(number) || double.IsInfinity(number))
+            {
+                // Newtonsoft accepts NaN and Infinity literals; as a filter they would silently match nothing.
+                throw new McpToolException($"'{name}' must be a finite number.");
+            }
+
+            return number;
         }
 
         public static int Int(JObject args, string name, int defaultValue, int min, int max)

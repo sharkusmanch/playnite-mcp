@@ -344,7 +344,7 @@ namespace PlayniteMcp.Tests
                         return null;
                     }
                 });
-                System.Threading.Thread.Sleep(500);
+                System.Threading.Thread.Sleep(1000);
                 release.Set();
 
                 var reply = write.Result;

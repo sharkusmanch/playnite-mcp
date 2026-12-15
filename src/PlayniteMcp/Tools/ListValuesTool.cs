@@ -55,7 +55,7 @@ namespace PlayniteMcp.Tools
             var key = Args.Enum(arguments, "field", ValueField.Filterable.Select(f => f.Key), null)
                 ?? throw new McpToolException("'field' is required.");
             var field = ValueField.Filterable.First(f => f.Key == key);
-            var query = Args.String(arguments, "query");
+            var query = LibraryIndex.SearchableQuery(Args.String(arguments, "query"), "query");
             var limit = Args.Int(arguments, "limit", 200, 1, 2000);
 
             var index = new LibraryIndex(api.Database);

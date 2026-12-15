@@ -11,13 +11,35 @@ namespace PlayniteMcp.Tools
         private static readonly TimeSpan timeout = TimeSpan.FromSeconds(1);
         private const RegexOptions options = RegexOptions.IgnoreCase | RegexOptions.Compiled;
 
-        // Marks a line break that came from a block element, so adjacent ones (</p><p>) give one line break.
+        // Markers for line breaks from tags, resolved before entities are decoded (so "&#1;" cannot fake one):
+        // block elements, where adjacent ones (</p><p>) give one line break, and <br>, where each one counts.
         private const char blockBreak = '\u0001';
+        private const char lineBreak = '\u0002';
 
-        private static readonly Regex lineBreaks = new Regex(@"<\s*br\s*/?>", options, timeout);
-        private static readonly Regex blockTags = new Regex(@"<\s*/?\s*(p|div|h[1-6]|li|tr|ul|ol|table|blockquote)\b[^>]*>", options, timeout);
-        private static readonly Regex listItems = new Regex(@"<\s*li\b[^>]*>", options, timeout);
-        private static readonly Regex tags = new Regex(@"<[^>]+>", options, timeout);
+        // One pass over all tags. Like a browser, only "<" followed by a letter (or "/" and a letter, "!" or "?")
+        // starts a tag, so "1 < 2" stays text. The pattern stops at the next '<', so stray '<' keep it linear.
+        private static readonly Regex tags = new Regex(@"<(?:(/)?\s*([a-z][a-z0-9]*)\b|[!?])[^<>]*>", options, timeout);
+
+        private static readonly System.Collections.Generic.HashSet<string> blockElements = new System.Collections.Generic.HashSet<string>(
+            new[] { "p", "div", "h1", "h2", "h3", "h4", "h5", "h6", "li", "tr", "td", "th", "ul", "ol", "dl", "dt", "dd", "table",
+                "blockquote", "hr", "section", "article", "header", "footer", "pre" },
+            StringComparer.OrdinalIgnoreCase);
+
+        private static string ReplaceTag(Match tag)
+        {
+            var name = tag.Groups[2].Value;
+            if (name.Equals("br", StringComparison.OrdinalIgnoreCase))
+            {
+                return lineBreak.ToString();
+            }
+
+            if (name.Equals("li", StringComparison.OrdinalIgnoreCase) && !tag.Groups[1].Success)
+            {
+                return blockBreak + "- ";
+            }
+
+            return blockElements.Contains(name) ? blockBreak.ToString() : "";
+        }
         private static readonly Regex spaces = new Regex(@"[ \t\f\v]+", options, timeout);
         // Each newline is matched explicitly, so the pattern has no ambiguous (slow) backtracking.
         private static readonly Regex blankLines = new Regex(@"[ \t\f\v]*\n(?:[ \t\f\v]*\n)+[ \t\f\v]*", options, timeout);
@@ -31,15 +53,13 @@ namespace PlayniteMcp.Tools
 
             try
             {
-                var text = html.Replace(blockBreak.ToString(), "");
+                var text = html.Replace(blockBreak.ToString(), "").Replace(lineBreak.ToString(), "");
                 text = DropElement(DropElement(text, "script"), "style");
-                text = lineBreaks.Replace(text, "\n");
-                text = listItems.Replace(text, blockBreak + "- ");
-                text = blockTags.Replace(text, blockBreak.ToString());
-                text = tags.Replace(text, "");
-                text = WebUtility.HtmlDecode(text).Replace("\r", "").Replace(' ', ' ');
+                text = tags.Replace(text, ReplaceTag);
+
+                text = CollapseBreaks(text.Replace("\r", ""));
+                text = WebUtility.HtmlDecode(text).Replace(blockBreak.ToString(), "").Replace(lineBreak.ToString(), "").Replace('\u00A0', ' ');
                 text = spaces.Replace(text, " ");
-                text = CollapseBlockBreaks(text);
                 text = blankLines.Replace(text, "\n\n");
                 return text.Trim();
             }
@@ -48,7 +68,6 @@ namespace PlayniteMcp.Tools
                 return "(The description could not be converted to plain text.)";
             }
         }
-
         /// <summary>
         /// Removes &lt;name ...&gt;...&lt;/name&gt; elements in one pass. An element that is never closed runs to the end of the
         /// text, as it does in a browser.
@@ -102,32 +121,41 @@ namespace PlayniteMcp.Tools
         }
 
         /// <summary>
-        /// Replaces each run of whitespace that contains a block break with a single line break, in one linear pass.
-        /// Runs without a block break are kept as they are.
+        /// Resolves the break markers in one linear pass. A run of whitespace and markers becomes: with a block break,
+        /// one line break, or a blank line if it also holds a &lt;br&gt;; with only &lt;br&gt;s, one line break per &lt;br&gt;.
+        /// Whitespace around markers is dropped; runs without markers are kept as they are.
         /// </summary>
-        private static string CollapseBlockBreaks(string text)
+        private static string CollapseBreaks(string text)
         {
             var result = new System.Text.StringBuilder(text.Length);
             var i = 0;
             while (i < text.Length)
             {
-                if (!char.IsWhiteSpace(text[i]) && text[i] != blockBreak)
+                var c = text[i];
+                if (!char.IsWhiteSpace(c) && c != blockBreak && c != lineBreak)
                 {
-                    result.Append(text[i++]);
+                    result.Append(c);
+                    i++;
                     continue;
                 }
 
                 var start = i;
-                var hasBreak = false;
-                while (i < text.Length && (char.IsWhiteSpace(text[i]) || text[i] == blockBreak))
+                var blocks = 0;
+                var brs = 0;
+                while (i < text.Length && (char.IsWhiteSpace(text[i]) || text[i] == blockBreak || text[i] == lineBreak))
                 {
-                    hasBreak |= text[i] == blockBreak;
+                    blocks += text[i] == blockBreak ? 1 : 0;
+                    brs += text[i] == lineBreak ? 1 : 0;
                     i++;
                 }
 
-                if (hasBreak)
+                if (blocks > 0)
                 {
-                    result.Append('\n');
+                    result.Append(brs > 0 ? "\n\n" : "\n");
+                }
+                else if (brs > 0)
+                {
+                    result.Append('\n', brs);
                 }
                 else
                 {
@@ -137,7 +165,6 @@ namespace PlayniteMcp.Tools
 
             return result.ToString();
         }
-
         public static string Truncate(string text, int maxChars)
         {
             if (text == null || text.Length <= maxChars)

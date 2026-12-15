@@ -68,9 +68,14 @@ namespace PlayniteMcp.Tests
         [TestCase("0")]
         [TestCase("11")]
         [TestCase("2.5")]
-        [TestCase("NaN")]
         public void Int_RejectsEverythingElse(string value) =>
             Fails(() => Args.Int(A(value), "x", 5, 1, 10), "'x' must be a whole number between 1 and 10.");
+
+        [TestCase("NaN")]
+        [TestCase("Infinity")]
+        [TestCase("-Infinity")]
+        public void Number_RejectsNaNAndInfinity(string value) =>
+            Fails(() => Args.Number(A(value), "x"), "'x' must be a finite number.");
 
         [Test]
         public void Int_RejectsHugeIntegersLikeAnyOtherOutOfRangeValue() =>

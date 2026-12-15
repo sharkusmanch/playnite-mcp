@@ -205,10 +205,33 @@ namespace PlayniteMcp.Tests
             Assert.That(Names("{'query':'" + query + "'}"), Is.EqualTo("Pokémon Legends"));
         }
 
+        [TestCase("́")]
+        [TestCase("­")]
+        public void Query_WithOnlyIgnoredCharacters_IsAnError(string query)
+        {
+            Assert.That(Assert.Throws<McpToolException>(() => tool.Run(new JObject { ["query"] = query }.ToString())).Message,
+                Is.EqualTo("'query' has no searchable characters."));
+        }
+
+        [Test]
+        public void LibraryChangingWhileItIsCopied_DoesNotFailTheSearch()
+        {
+            playnite.Games.GrowDuringCopy = () => new Game("Added meanwhile");
+            Assert.That((int)tool.Run("{}")["total"], Is.GreaterThan(0));
+        }
+
+        [Test]
+        public void UnknownValue_SuggestionsIgnoreAccents()
+        {
+            FakePlaynite.Id(playnite.Genres, "Rôle-playing");
+            Assert.That(Assert.Throws<McpToolException>(() => tool.Run("{'genres':['role']}")).Message, Does.Contain("'Rôle-playing'"));
+        }
+
         [Test]
         public void Paging_ThroughIdenticalNames_ReturnsEveryGameOnce()
         {
             var ids = Enumerable.Range(0, 30).Select(_ => playnite.Game("Same Name").Id.ToString()).ToList();
+            playnite.Games.ShuffleEnumeration = true;
             var seen = new System.Collections.Generic.List<string>();
             for (var offset = 0; offset < 30; offset += 7)
             {

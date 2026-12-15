@@ -187,6 +187,8 @@ namespace PlayniteMcp.Tests
         [TestCase("{'name':'nope'}", "Unknown tool: nope")]
         [TestCase("{'name':'Read_Thing'}", "Unknown tool: Read_Thing")]
         [TestCase("{}", "Unknown tool: ")]
+        [TestCase("{'name':{}}", "Invalid params: 'name' must be a string.")]
+        [TestCase("{'name':['read_thing']}", "Invalid params: 'name' must be a string.")]
         public void ToolCall_UnknownTool_IsInvalidParams(string parameters, string message)
         {
             AssertRpcError(Call(parameters), -32602, message);

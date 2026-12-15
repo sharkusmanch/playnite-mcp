@@ -97,7 +97,7 @@ namespace PlayniteMcp.Mcp
 
         private JObject Initialize(JObject parameters, bool canWrite)
         {
-            var requested = parameters.Value<string>("protocolVersion");
+            var requested = parameters["protocolVersion"]?.Type == JTokenType.String ? (string)parameters["protocolVersion"] : null;
             var version = supportedProtocolVersions.Contains(requested) ? requested : supportedProtocolVersions[0];
 
             return new JObject
@@ -138,7 +138,13 @@ namespace PlayniteMcp.Mcp
 
         private JObject CallTool(JObject parameters, bool canWrite)
         {
-            var name = parameters.Value<string>("name");
+            var nameToken = parameters["name"];
+            if (nameToken != null && nameToken.Type != JTokenType.String && nameToken.Type != JTokenType.Null)
+            {
+                throw new JsonRpcException(-32602, "Invalid params: 'name' must be a string.");
+            }
+
+            var name = (string)nameToken;
             if (name == null || !tools.TryGetValue(name, out var tool))
             {
                 throw new JsonRpcException(-32602, $"Unknown tool: {name}");

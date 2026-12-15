@@ -95,10 +95,27 @@ namespace PlayniteMcp.Tests
         }
         public int Count => items.Count;
         public bool IsReadOnly => false;
-        public IEnumerator<T> GetEnumerator() => items.ToList().GetEnumerator();
+        /// <summary>Enumerate in a different order every time, as nothing guarantees Playnite's order.</summary>
+        public bool ShuffleEnumeration { get; set; }
+
+        /// <summary>Add an item between Count and CopyTo, like a library update racing ToList().</summary>
+        public Func<T> GrowDuringCopy { get; set; }
+
+        private readonly Random random = new Random(12345);
+
+        public IEnumerator<T> GetEnumerator() =>
+            (ShuffleEnumeration ? items.OrderBy(_ => random.Next()).ToList() : items.ToList()).GetEnumerator();
         IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
         public bool Contains(T item) => items.Contains(item);
-        public void CopyTo(T[] array, int index) => items.CopyTo(array, index);
+        public void CopyTo(T[] array, int index)
+        {
+            if (GrowDuringCopy != null)
+            {
+                items.Add(GrowDuringCopy());
+            }
+
+            items.CopyTo(array, index);
+        }
         public void Dispose() { }
         public GameDatabaseCollection CollectionType => GameDatabaseCollection.Uknown;
 

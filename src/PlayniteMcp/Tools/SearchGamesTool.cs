@@ -56,7 +56,7 @@ namespace PlayniteMcp.Tools
                 filters.Add(extraFilter);
             }
 
-            var query = Args.String(args, "query");
+            var query = LibraryIndex.SearchableQuery(Args.String(args, "query"), "query");
             if (query != null)
             {
                 filters.Add(g => LibraryIndex.ContainsText(g.Name, query));

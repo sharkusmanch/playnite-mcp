@@ -72,8 +72,24 @@ namespace PlayniteMcp.Tools
 
         /// <summary>Case- and accent-insensitive substring match, so "pokemon" finds "Pokémon".</summary>
         public static bool ContainsText(string text, string query) =>
-            text != null && CultureInfo.InvariantCulture.CompareInfo.IndexOf(text, query,
-                CompareOptions.IgnoreCase | CompareOptions.IgnoreNonSpace | CompareOptions.IgnoreWidth | CompareOptions.IgnoreKanaType) >= 0;
+            text != null && CultureInfo.InvariantCulture.CompareInfo.IndexOf(text, query, MatchOptions) >= 0;
+
+        private const CompareOptions MatchOptions =
+            CompareOptions.IgnoreCase | CompareOptions.IgnoreNonSpace | CompareOptions.IgnoreWidth | CompareOptions.IgnoreKanaType;
+
+        /// <summary>
+        /// Rejects a query made only of characters the match ignores (combining accents, soft hyphens, ...), which
+        /// would otherwise match every name and look like a filter that worked.
+        /// </summary>
+        public static string SearchableQuery(string query, string argument)
+        {
+            if (query != null && CultureInfo.InvariantCulture.CompareInfo.Compare(query, "", MatchOptions) == 0)
+            {
+                throw new McpToolException($"'{argument}' has no searchable characters.");
+            }
+
+            return query;
+        }
         public Dictionary<Guid, string> NameMap(ValueField field)
         {
             if (!names.TryGetValue(field, out var map))
