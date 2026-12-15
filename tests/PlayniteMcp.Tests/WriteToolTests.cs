@@ -125,6 +125,91 @@ namespace PlayniteMcp.Tests
         }
 
         [Test]
+        public void ErrorAfterSaving_IsAWarningAndStillCountsAndJournals()
+        {
+            using (var dir = new TempDir())
+            {
+                var path = System.IO.Path.Combine(dir.Path, "changes.jsonl");
+                var budget = new ChangeBudget(10);
+                playnite.ThrowWhenBufferEnds = true;
+
+                var result = new AppendNoteTool(playnite.Api, new WriteGate(budget, path)).Run(Both("'text':'x'"));
+
+                Assert.That(Names(result["updated"]), Is.EqualTo("One,Two"));
+                Assert.That((string)result["warning"], Does.Contain("ItemUpdated handler failed").And.Contain("Do not repeat this call."));
+                Assert.That(budget.Remaining, Is.EqualTo(8));
+                Assert.That(System.IO.File.ReadAllLines(path), Has.Length.EqualTo(2));
+            }
+        }
+
+        [Test]
+        public void AddTags_LimitsCountAndLength()
+        {
+            var tool = new AddTagsTool(playnite.Api);
+            var many = string.Join(",", Enumerable.Range(0, 21).Select(i => "'t" + i + "'"));
+            Fails(tool, Both("'tags':[" + many + "]"), "At most 20 tags per call.");
+            Fails(tool, Both("'tags':['" + new string('x', 101) + "']"), "Tag names can be at most 100 characters.");
+            Assert.That(playnite.Tags.Count, Is.EqualTo(0));
+            tool.Run(Both("'tags':['" + new string('x', 100) + "']"));
+            Assert.That(playnite.Tags.Count, Is.EqualTo(1));
+        }
+
+        [Test]
+        public void AddTags_WhenEverySaveFails_RemovesTheTagsItCreated()
+        {
+            FakePlaynite.Id(playnite.Tags, "Existing");
+            playnite.Games.FailUpdate = _ => true;
+            var result = new AddTagsTool(playnite.Api).Run(Both("'tags':['Existing','BrandNew']"));
+            Assert.That(result["failed"].Count(), Is.EqualTo(2));
+            Assert.That(playnite.Tags.Select(t => t.Name), Is.EqualTo(new[] { "Existing" }));
+        }
+
+        [Test]
+        public void AddTags_CreatedTagsCountAgainstTheLimitAndAreJournalled()
+        {
+            using (var dir = new TempDir())
+            {
+                var path = System.IO.Path.Combine(dir.Path, "changes.jsonl");
+                var budget = new ChangeBudget(4);
+                FakePlaynite.Id(playnite.Tags, "Old");
+                var gate = new WriteGate(budget, path);
+
+                // 2 games + 3 new tags = 5 > 4: refused before anything is created.
+                var refused = Assert.Throws<McpToolException>(() => new AddTagsTool(playnite.Api, gate).Run(Both("'tags':['old','A','B','C']")));
+                Assert.That(refused.Message, Does.StartWith("This call could make up to 5 changes, but only 4 more"));
+                Assert.That(playnite.Tags.Count, Is.EqualTo(1));
+
+                new AddTagsTool(playnite.Api, gate).Run(Both("'tags':['old','A']"));
+                Assert.That(budget.Remaining, Is.EqualTo(1));
+                var entries = System.IO.File.ReadAllLines(path).Select(Json.Parse).ToList();
+                Assert.That(entries.Count(e => e["created_tag"] != null), Is.EqualTo(1));
+                Assert.That((string)entries.Single(e => e["created_tag"] != null)["created_tag"]["name"], Is.EqualTo("A"));
+            }
+        }
+
+        [Test]
+        public void Budget_IsRestoredFromTheJournalOfTheLastHour()
+        {
+            using (var dir = new TempDir())
+            {
+                var now = new DateTime(2026, 1, 1, 12, 0, 0, DateTimeKind.Utc);
+                var path = System.IO.Path.Combine(dir.Path, "changes.jsonl");
+                System.IO.File.WriteAllLines(path, new[]
+                {
+                    "{\"time\":\"" + now.AddMinutes(-90).ToString("o") + "\"}",
+                    "{\"time\":\"" + now.AddMinutes(-30).ToString("o") + "\"}",
+                    "not json",
+                    "{\"time\":\"" + now.AddMinutes(-5).ToString("o") + "\"}"
+                });
+                var budget = new ChangeBudget(10, () => now);
+                budget.RestoreFrom(path);
+                Assert.That(budget.Remaining, Is.EqualTo(8));
+                now = now.AddMinutes(31);
+                Assert.That(budget.Remaining, Is.EqualTo(9));
+            }
+        }
+
+        [Test]
         public void ClosedGate_RefusesWithoutChangingAnything()
         {
             var gate = new WriteGate(new ChangeBudget(0), null);
@@ -150,7 +235,7 @@ namespace PlayniteMcp.Tests
 
             var three = playnite.Game("Three");
             var refused = Assert.Throws<McpToolException>(() => new SetFavoriteTool(playnite.Api, gate).Run("{'ids':['" + three.Id + "'],'favorite':true}"));
-            Assert.That(refused.Message, Is.EqualTo("This call could change 1 games, but only 0 more game changes are allowed in the next hour " +
+            Assert.That(refused.Message, Is.EqualTo("This call could make up to 1 changes, but only 0 more changes are allowed in the next hour " +
                 "(limit 3 per hour, set in the Playnite MCP Server settings). No changes were made."));
             Assert.That(three.Favorite, Is.False);
 

@@ -273,6 +273,16 @@ namespace PlayniteMcp.Tests
         }
 
         [Test]
+        public void PlainTextTokenNextToAnEncryptedOne_IsNeverAdopted()
+        {
+            // Someone who can write config.json corrupts the encrypted token and plants one they know.
+            data.Write(ConfigPath, "{\"Port\":" + port + ",\"Token\":\"planted\",\"ProtectedToken\":\"AQAAAG5vdCByZWFsbHk=\"}");
+            plugin = new PlayniteMcpPlugin(playnite.Api);
+            Assert.That(SavedToken(), Is.Not.EqualTo("planted").And.Match("^[A-Za-z0-9_-]{43}$"));
+            Assert.That(SavedText(), Does.Not.Contain("planted"));
+        }
+
+        [Test]
         public void TokenThatCannotBeDecrypted_IsReplaced()
         {
             // As if config.json was copied from another Windows user or PC.
@@ -343,7 +353,7 @@ namespace PlayniteMcp.Tests
                 Assert.That(game.Favorite, Is.False);
                 if (reply != null)
                 {
-                    Assert.That(reply, Does.Contain("Modifications were turned off"));
+                    Assert.That(reply, Does.Contain("was restarted"));
                 }
             }
         }
@@ -361,11 +371,11 @@ namespace PlayniteMcp.Tests
             var call = "{\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"set_favorite\",\"arguments\":{\"ids\":[\"" + game.Id + "\"],\"favorite\":%V%}}}";
             Assert.That((bool)Rpc(port, "tok", call.Replace("%V%", "true"))["result"]["isError"], Is.False);
             var refused = Rpc(port, "tok", call.Replace("%V%", "false"))["result"];
-            Assert.That((string)refused["content"][0]["text"], Does.StartWith("This call could change 1 games, but only 0 more"));
+            Assert.That((string)refused["content"][0]["text"], Does.StartWith("This call could make up to 1 changes, but only 0 more"));
 
             // Restarting the server (saving settings) must not reset the hourly budget.
             settings.EndEdit();
-            Assert.That((string)Rpc(port, "tok", call.Replace("%V%", "false"))["result"]["content"][0]["text"], Does.StartWith("This call could change 1 games"));
+            Assert.That((string)Rpc(port, "tok", call.Replace("%V%", "false"))["result"]["content"][0]["text"], Does.StartWith("This call could make up to 1 changes"));
 
             var journal = File.ReadAllLines(Path.Combine(data.Path, @"91541e68-421b-45d8-9e16-aa33d1ff269b\changes.jsonl"));
             Assert.That(journal, Has.Length.EqualTo(1));

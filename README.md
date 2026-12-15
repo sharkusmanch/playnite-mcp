@@ -114,7 +114,7 @@ Each write tool takes up to 200 game ids and reports which games were updated, u
 | Tool | Description |
 |---|---|
 | `set_completion_status` | Set the completion status (Playing, Beaten, Completed, ...). |
-| `add_tags` / `remove_tags` | Add tags (missing ones are created) or remove them. |
+| `add_tags` / `remove_tags` | Add up to 20 tags of at most 100 characters (missing ones are created and count as changes) or remove them. |
 | `set_favorite` / `set_hidden` | Mark or unmark games as favorite or hidden. |
 | `set_user_score` | Set your own score (0-100) or clear it. |
 | `append_note` | Add text to a game's notes, keeping the existing notes. |
@@ -124,7 +124,8 @@ Each write tool takes up to 200 game ids and reports which games were updated, u
 - The server only accepts connections from this computer (`127.0.0.1`). Every request needs an access token, and requests from web pages on other origins are rejected.
 - There are two tokens. The **full-access token** can use write tools when *Allow modifications* is on. The **read-only token** can never use them; give it to any client that only needs to read.
 - Tokens are stored in `config.json` encrypted with Windows DPAPI for your account, so other Windows accounts can't read them. Programs running under your own account still can. If the file is copied to another account or PC, the tokens can't be decrypted there and new ones are generated.
-- Requests are limited to 256 KiB and 8 at a time, JSON-RPC batches are refused, and clients that send too slowly are disconnected after 10 seconds.
+- Requests are limited to 256 KiB and 8 at a time, 2 of which only the full-access token can use. JSON-RPC batches are refused, and a client must send its whole request within 10 seconds.
+- If you used the original extension (`PlayniteMcp_147fd9df-...`), its plain-text token is still in `%APPDATA%\Playnite\ExtensionsData\147fd9df-a4bd-498d-a4cd-78a4d2c4cc31\config.json`. This fork never reads it; delete that folder once you have uninstalled the original.
 - **The assistant decides what it reads, and with a cloud model that data is sent to the model provider.** That can include game names, playtime, notes and other library data. Use a local model (LM Studio, Ollama with Open WebUI, ...) if you want everything to stay on your machine.
 - `get_library_health` reads Playnite's `extensions.log` and, unless called with `check_updates: false`, asks the Playnite add-on database (`api.playnite.link`) for the latest version of each installed add-on, the same request Playnite makes for its own update check. Results are cached for 6 hours.
 - If a token leaks, click its *Regenerate* button in the settings, save, and update your clients.

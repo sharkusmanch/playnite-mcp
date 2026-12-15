@@ -111,7 +111,7 @@ namespace PlayniteMcp.Tests
         public IEnumerable<T> Add(IEnumerable<MetadataProperty> properties) => throw new NotImplementedException();
         public IEnumerable<T> Add(List<string> names, Func<T, string, bool> comparer) => throw new NotImplementedException();
         public void Update(IEnumerable<T> updated) => throw new NotImplementedException();
-        public bool Remove(Guid id) => throw new NotImplementedException();
+        public bool Remove(Guid id) => items.RemoveAll(i => i.Id == id) > 0;
         public bool Remove(T item) => throw new NotImplementedException();
         public bool Remove(IEnumerable<T> removed) => throw new NotImplementedException();
         public void Clear() => throw new NotImplementedException();
@@ -148,6 +148,9 @@ namespace PlayniteMcp.Tests
         public int BuffersOpened { get; private set; }
         public int BufferDepth => bufferDepth;
 
+        /// <summary>Makes closing a buffered update throw, like an add-on's ItemUpdated handler failing.</summary>
+        public bool ThrowWhenBufferEnds { get; set; }
+
         public FakePlaynite()
         {
             var db = Substitute.For<IGameDatabaseAPI>();
@@ -168,7 +171,14 @@ namespace PlayniteMcp.Tests
                 BuffersOpened++;
                 bufferDepth++;
                 var scope = Substitute.For<IDisposable>();
-                scope.When(s => s.Dispose()).Do(__ => bufferDepth--);
+                scope.When(s => s.Dispose()).Do(__ =>
+                {
+                    bufferDepth--;
+                    if (ThrowWhenBufferEnds)
+                    {
+                        throw new InvalidOperationException("ItemUpdated handler failed");
+                    }
+                });
                 return scope;
             });
             Games.IsBuffered = () => bufferDepth > 0;

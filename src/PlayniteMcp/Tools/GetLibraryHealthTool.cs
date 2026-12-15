@@ -110,11 +110,16 @@ namespace PlayniteMcp.Tools
                 .ToDictionary(g => g.Key, g => g.First().Name, StringComparer.OrdinalIgnoreCase);
 
             var addonErrors = GetAddonErrors(days, moduleNames, out var logError);
+            var installedNames = new HashSet<string>(moduleNames.Values, StringComparer.OrdinalIgnoreCase);
+
             // Log and notification texts are written by add-ons and can quote store or web content, so the
             // summary never repeats them; they stay in the fields named by untrusted_text_fields.
             foreach (var group in addonErrors.Where(g => g.StillFailing))
             {
-                problems.Add($"{group.Name}: {group.ErrorCount} error(s) in the last {days} days, latest {group.LastError.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)}. " +
+                // A source name comes from the log line itself, so only installed add-ons are named here.
+                var label = installedNames.Contains(group.Name) ? group.Name : "A log source that is not an installed add-on";
+                problems.Add($"{label}: {group.ErrorCount} error(s) in the last {days} days, " +
+                    $"latest {group.LastError.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)}. " +
                     "See addon_errors for the logged messages.");
             }
 
@@ -343,7 +348,7 @@ namespace PlayniteMcp.Tools
                 }
 
                 var source = match.Groups[3].Value.Trim();
-                var name = moduleNames.TryGetValue(source, out var addonName) ? addonName : source;
+                var name = moduleNames.TryGetValue(source, out var addonName) ? addonName : Truncate(source, 100);
                 if (!activity.TryGetValue(name, out var times))
                 {
                     activity[name] = times = new List<DateTime>();

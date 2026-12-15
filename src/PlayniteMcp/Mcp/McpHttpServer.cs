@@ -25,7 +25,10 @@ namespace PlayniteMcp.Mcp
         /// <summary>Requests handled at once; more are refused with 503 instead of queueing on the thread pool.</summary>
         public const int DefaultMaxConcurrentRequests = 8;
 
-        /// <summary>How long a client may take to send its headers or its body before HTTP.sys drops it.</summary>
+        /// <summary>Slots read-only clients can never take, so a full-access client always gets in.</summary>
+        public const int ReservedFullAccessSlots = 2;
+
+        /// <summary>How long a client may take to send its headers, and its whole body, before it is dropped.</summary>
         public static readonly TimeSpan ClientTimeout = TimeSpan.FromSeconds(10);
 
         private readonly McpHandler handler;
@@ -34,12 +37,14 @@ namespace PlayniteMcp.Mcp
         private readonly byte[] readOnlyTokenBytes;
         private readonly int maxBodyBytes;
         private readonly SemaphoreSlim slots;
+        private readonly SemaphoreSlim readOnlySlots;
+        private readonly TimeSpan bodyDeadline;
         private HttpListener listener;
 
         public string Endpoint => $"http://127.0.0.1:{port}/mcp";
 
         public McpHttpServer(McpHandler handler, int port, string token, string readOnlyToken = null,
-            int maxBodyBytes = DefaultMaxBodyBytes, int maxConcurrentRequests = DefaultMaxConcurrentRequests)
+            int maxBodyBytes = DefaultMaxBodyBytes, int maxConcurrentRequests = DefaultMaxConcurrentRequests, TimeSpan? bodyDeadline = null)
         {
             this.handler = handler;
             this.port = port;
@@ -48,6 +53,9 @@ namespace PlayniteMcp.Mcp
             readOnlyTokenBytes = string.IsNullOrWhiteSpace(readOnlyToken) ? null : Encoding.UTF8.GetBytes(readOnlyToken.Trim());
             this.maxBodyBytes = maxBodyBytes;
             slots = new SemaphoreSlim(maxConcurrentRequests, maxConcurrentRequests);
+            var readOnlyMax = Math.Max(1, maxConcurrentRequests - ReservedFullAccessSlots);
+            readOnlySlots = new SemaphoreSlim(readOnlyMax, readOnlyMax);
+            this.bodyDeadline = bodyDeadline ?? ClientTimeout;
         }
 
         public void Start()
@@ -108,34 +116,6 @@ namespace PlayniteMcp.Mcp
 
         private void HandleContext(HttpListenerContext context)
         {
-            var response = context.Response;
-            if (!slots.Wait(0))
-            {
-                try
-                {
-                    response.AddHeader("Retry-After", "1");
-                    WriteStatus(response, 503);
-                }
-                catch (Exception e)
-                {
-                    logger.Debug(e, "Could not refuse an MCP request over the concurrency limit.");
-                }
-
-                return;
-            }
-
-            try
-            {
-                HandleRequest(context);
-            }
-            finally
-            {
-                slots.Release();
-            }
-        }
-
-        private void HandleRequest(HttpListenerContext context)
-        {
             var request = context.Request;
             var response = context.Response;
             try
@@ -175,11 +155,69 @@ namespace PlayniteMcp.Mcp
                     return;
                 }
 
-                var body = ReadBody(request.InputStream);
+                // Slots are only taken after the cheap checks above, so clients without a token cannot use them up.
+                // Read-only clients may not take the last slots, so a full-access client can always get in.
+                var readOnly = access == Access.ReadOnly;
+                if (readOnly && !readOnlySlots.Wait(0))
+                {
+                    RefuseBusy(response);
+                    return;
+                }
+
+                if (!slots.Wait(0))
+                {
+                    if (readOnly)
+                    {
+                        readOnlySlots.Release();
+                    }
+
+                    RefuseBusy(response);
+                    return;
+                }
+
+                try
+                {
+                    HandleMessage(context, access);
+                }
+                finally
+                {
+                    slots.Release();
+                    if (readOnly)
+                    {
+                        readOnlySlots.Release();
+                    }
+                }
+            }
+            catch (Exception e)
+            {
+                logger.Error(e, "MCP request handling failed.");
+                try
+                {
+                    WriteStatus(response, 500);
+                }
+                catch
+                {
+                }
+            }
+        }
+
+        private static void RefuseBusy(HttpListenerResponse response)
+        {
+            response.AddHeader("Retry-After", "1");
+            WriteStatus(response, 503);
+        }
+
+        private void HandleMessage(HttpListenerContext context, Access access)
+        {
+            var response = context.Response;
+            try
+            {
+                var body = ReadBody(context);
                 if (body == null)
                 {
-                    // Chunked bodies carry no Content-Length, so the cap is enforced while reading.
-                    WriteStatus(response, 413);
+                    // Too large (chunked bodies carry no Content-Length, so the cap is enforced while reading),
+                    // or not sent in time, in which case the connection is already gone.
+                    TryWriteStatus(response, 413);
                     return;
                 }
 
@@ -233,24 +271,61 @@ namespace PlayniteMcp.Mcp
             }
         }
 
-        /// <summary>Reads the whole body, or returns null once it exceeds the size limit.</summary>
-        private byte[] ReadBody(Stream input)
+        /// <summary>
+        /// Reads the whole body. Returns null once it exceeds the size limit, or when it has not arrived completely
+        /// within the deadline: HTTP.sys restarts its own body timeout whenever a byte arrives, so a client sending
+        /// one byte every few seconds would otherwise hold a request slot forever.
+        /// </summary>
+        private byte[] ReadBody(HttpListenerContext context)
         {
+            var timedOut = 0;
+            using (new Timer(_ =>
+            {
+                Interlocked.Exchange(ref timedOut, 1);
+                try
+                {
+                    context.Response.Abort();
+                }
+                catch (Exception)
+                {
+                }
+            }, null, bodyDeadline, Timeout.InfiniteTimeSpan))
             using (var buffer = new MemoryStream())
             {
-                var chunk = new byte[8192];
-                int read;
-                while ((read = input.Read(chunk, 0, chunk.Length)) > 0)
+                try
                 {
-                    if (buffer.Length + read > maxBodyBytes)
+                    var input = context.Request.InputStream;
+                    var chunk = new byte[8192];
+                    int read;
+                    while ((read = input.Read(chunk, 0, chunk.Length)) > 0)
                     {
-                        return null;
-                    }
+                        if (buffer.Length + read > maxBodyBytes)
+                        {
+                            return null;
+                        }
 
-                    buffer.Write(chunk, 0, read);
+                        buffer.Write(chunk, 0, read);
+                    }
+                }
+                catch (Exception e) when (Volatile.Read(ref timedOut) == 1)
+                {
+                    logger.Debug(e, "MCP client did not send its request body in time.");
+                    return null;
                 }
 
-                return buffer.ToArray();
+                return Volatile.Read(ref timedOut) == 1 ? null : buffer.ToArray();
+            }
+        }
+
+        private static void TryWriteStatus(HttpListenerResponse response, int status)
+        {
+            try
+            {
+                WriteStatus(response, status);
+            }
+            catch (Exception e) when (e is HttpListenerException || e is ObjectDisposedException || e is InvalidOperationException)
+            {
+                // The connection was already aborted.
             }
         }
 

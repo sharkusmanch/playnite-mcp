@@ -267,6 +267,88 @@ namespace PlayniteMcp.Tests
             AssertReply(Post(Ping), 200, Pong);
         }
 
+        private McpHttpServer Restart(int maxConcurrentRequests, TimeSpan? bodyDeadline = null)
+        {
+            server.Dispose();
+            server = new McpHttpServer(new McpHandler("1.0.0", "", false, new IMcpTool[] { tool }), port, Token, "ro-token",
+                maxConcurrentRequests: maxConcurrentRequests, bodyDeadline: bodyDeadline);
+            server.Start();
+            return server;
+        }
+
+        [Test]
+        public void BodyTrickledByteByByte_IsDroppedAtTheDeadlineAndFreesItsSlot()
+        {
+            Restart(1, TimeSpan.FromSeconds(1));
+            using (var tcp = new TcpClient("127.0.0.1", port))
+            {
+                var stream = tcp.GetStream();
+                var head = Encoding.ASCII.GetBytes($"POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {Token}\r\nContent-Length: 1000\r\n\r\n");
+                stream.Write(head, 0, head.Length);
+                var watch = System.Diagnostics.Stopwatch.StartNew();
+                var dropped = false;
+                // One byte every 300 ms would keep HTTP.sys's own body timeout from ever firing.
+                while (watch.Elapsed < TimeSpan.FromSeconds(6))
+                {
+                    try
+                    {
+                        stream.WriteByte((byte)'x');
+                    }
+                    catch (System.IO.IOException)
+                    {
+                        dropped = true;
+                        break;
+                    }
+
+                    Thread.Sleep(300);
+                }
+
+                Assert.That(dropped, Is.True, "the trickling client was not disconnected");
+                Assert.That(watch.Elapsed, Is.LessThan(TimeSpan.FromSeconds(5)));
+            }
+
+            AssertReply(Post(Ping), 200, Pong);
+        }
+
+        [Test]
+        public void ClientsWithoutAValidToken_NeverTakeASlot()
+        {
+            Restart(1);
+            using (var tcp = new TcpClient("127.0.0.1", port))
+            {
+                var head = Encoding.ASCII.GetBytes($"POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer wrong\r\nContent-Length: 1000\r\n\r\n{{");
+                tcp.GetStream().Write(head, 0, head.Length);
+                Thread.Sleep(200);
+                AssertReply(Post(Ping), 200, Pong);
+            }
+        }
+
+        [Test]
+        public void ReadOnlyClients_CannotTakeTheSlotsReservedForFullAccess()
+        {
+            Restart(3);
+            using (var entered = new ManualResetEventSlim())
+            using (var release = new ManualResetEventSlim())
+            {
+                tool.Body = _ =>
+                {
+                    entered.Set();
+                    return release.Wait(10000);
+                };
+                var call = "{\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"read_thing\"}}";
+                var slow = System.Threading.Tasks.Task.Run(() => Http.Send(server.Endpoint, HttpMethod.Post, call, ("Authorization", "Bearer ro-token")).Text());
+                Assert.That(entered.Wait(10000), Is.True);
+
+                // 3 slots, 2 reserved: the second read-only request is refused, full access still gets in.
+                AssertReply(Http.Send(server.Endpoint, HttpMethod.Post, Ping, ("Authorization", "Bearer ro-token")), 503, "");
+                AssertReply(Post(Ping), 200, Pong);
+
+                release.Set();
+                Assert.That(slow.Result, Does.Contain("\"text\":\"true\""));
+                AssertReply(Http.Send(server.Endpoint, HttpMethod.Post, Ping, ("Authorization", "Bearer ro-token")), 200, Pong);
+            }
+        }
+
         [Test]
         public void RequestsOverTheConcurrencyLimit_Get503()
         {

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text;
@@ -58,7 +59,9 @@ namespace PlayniteMcp.Tools
             public int Count;
         }
 
-        public void Record(int count)
+        public void Record(int count) => Record(count, clock());
+
+        private void Record(int count, DateTime time)
         {
             if (count <= 0)
             {
@@ -67,7 +70,48 @@ namespace PlayniteMcp.Tools
 
             lock (sync)
             {
-                recent.Enqueue(new Entry { Time = clock(), Count = count });
+                recent.Enqueue(new Entry { Time = time, Count = count });
+            }
+        }
+
+        /// <summary>
+        /// Counts the changes of the last hour recorded in a change journal, so restarting Playnite does not give a
+        /// fresh allowance. Each journal line is one change. Unreadable files and lines are ignored.
+        /// </summary>
+        public void RestoreFrom(string journalPath)
+        {
+            try
+            {
+                if (journalPath == null || !File.Exists(journalPath))
+                {
+                    return;
+                }
+
+                var since = clock() - window;
+                var times = new List<DateTime>();
+                foreach (var line in File.ReadLines(journalPath))
+                {
+                    try
+                    {
+                        var value = (string)JObject.Parse(line)["time"];
+                        if (DateTime.TryParse(value, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var time) && time > since)
+                        {
+                            times.Add(time);
+                        }
+                    }
+                    catch (JsonException)
+                    {
+                    }
+                }
+
+                foreach (var time in times.OrderBy(t => t))
+                {
+                    Record(1, time);
+                }
+            }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
+            {
+                LogManager.GetLogger().Warn(e, "Could not read the MCP change journal to restore the hourly limit.");
             }
         }
     }

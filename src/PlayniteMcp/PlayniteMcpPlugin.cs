@@ -29,6 +29,7 @@ namespace PlayniteMcp
         {
             Properties = new GenericPluginProperties { HasSettings = true };
 
+            changeBudget.RestoreFrom(Path.Combine(GetPluginUserDataPath(), "changes.jsonl"));
             var stored = LoadPluginSettings<StoredSettings>();
             Settings = FromStored(stored ?? new StoredSettings(), out var changed);
             if (stored == null || changed)
@@ -51,7 +52,9 @@ namespace PlayniteMcp
                 Port = stored.Port,
                 AllowModifications = stored.AllowModifications,
                 MaxChangesPerHour = Math.Max(0, stored.MaxChangesPerHour),
-                Token = TokenProtection.Unprotect(stored.ProtectedToken) ?? stored.Token,
+                // A plain-text token is only migrated from files that have no encrypted one. Otherwise someone able to
+                // write config.json could plant a token they know by corrupting the encrypted one.
+                Token = string.IsNullOrEmpty(stored.ProtectedToken) ? stored.Token : TokenProtection.Unprotect(stored.ProtectedToken),
                 ReadOnlyToken = TokenProtection.Unprotect(stored.ProtectedReadOnlyToken)
             };
 
@@ -66,8 +69,18 @@ namespace PlayniteMcp
                 changed = true;
             }
 
+            if (!string.IsNullOrEmpty(stored.Token) && string.IsNullOrEmpty(stored.ProtectedToken))
+            {
+                logger.Info("Encrypting the plain-text MCP access token from an earlier version.");
+            }
+
             if (string.IsNullOrEmpty(settings.ReadOnlyToken))
             {
+                if (!string.IsNullOrEmpty(stored.ProtectedReadOnlyToken))
+                {
+                    logger.Warn("The stored MCP read-only token could not be decrypted for this Windows user; generated a new one.");
+                }
+
                 settings.ReadOnlyToken = McpSettings.GenerateToken();
                 changed = true;
             }
