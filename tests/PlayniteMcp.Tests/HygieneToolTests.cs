@@ -408,6 +408,16 @@ namespace PlayniteMcp.Tests
             Assert.That(missing, Is.EqualTo(new[] { "cover", "description", "genres", "developers", "links" }));
         }
 
+        [TestCase("<p></p>", true)]
+        [TestCase("<p> <br/> </p>", true)]
+        [TestCase("<p>x</p>", false)]
+        public void MarkupWithoutText_CountsAsAMissingDescription(string description, bool missing)
+        {
+            Complete("Html", "Steam", g => g.Description = description);
+            var gaps = tool.Run("{'fields':['description']}")["games"];
+            Assert.That(gaps.Any(), Is.EqualTo(missing));
+        }
+
         [Test]
         public void Summary_CountsPerFieldOverallAndPerSource()
         {

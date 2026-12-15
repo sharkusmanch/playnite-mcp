@@ -428,7 +428,8 @@ namespace PlayniteMcp.Tools
                 case "background":
                 case "icon":
                     return string.IsNullOrWhiteSpace(Image(game, field));
-                case "description": return string.IsNullOrWhiteSpace(game.Description);
+                // Markup without text (<p></p>, <br>) shows as an empty description too.
+                case "description": return string.IsNullOrWhiteSpace(game.Description) || string.IsNullOrWhiteSpace(HtmlText.ToPlainText(game.Description));
                 case "release_date": return game.ReleaseDate == null;
                 case "critic_score": return game.CriticScore == null;
                 case "community_score": return game.CommunityScore == null;
