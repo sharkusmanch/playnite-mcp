@@ -68,7 +68,7 @@ namespace PlayniteMcp.Tools
             var checkUpdates = Args.Bool(arguments, "check_updates") ?? true;
             var problems = new List<string>();
 
-            var addons = GetInstalledAddons();
+            var addons = GetInstalledAddons(api);
             var disabled = new HashSet<string>(api.Addons.DisabledAddons ?? new List<string>(), StringComparer.OrdinalIgnoreCase);
 
             var updates = new List<object>();
@@ -165,7 +165,7 @@ namespace PlayniteMcp.Tools
             };
         }
 
-        private class AddonManifestInfo
+        public class AddonManifestInfo
         {
             public string Id;
             public string Name;
@@ -174,7 +174,11 @@ namespace PlayniteMcp.Tools
             public string Module;
         }
 
-        private List<AddonManifestInfo> GetInstalledAddons()
+        /// <summary>
+        /// Extension manifests in the user and program Extensions folders, the newest version per id, by name.
+        /// Themes have their own manifests and are not included, like Playnite's IAddons.Addons.
+        /// </summary>
+        public static List<AddonManifestInfo> GetInstalledAddons(IPlayniteAPI api)
         {
             var dirs = new[]
             {
