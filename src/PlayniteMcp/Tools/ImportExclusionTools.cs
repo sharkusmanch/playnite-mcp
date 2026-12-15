@@ -91,6 +91,40 @@ namespace PlayniteMcp.Tools
             $"(limit {budget.MaxChangesPerHour} per hour, set in the Playnite MCP Server settings). {nothing}");
     }
 
+    /// <summary>
+    /// Playnite's Settings window keeps its own copy of the import exclusions while open and writes it back on Save,
+    /// deleting exclusions added meanwhile and re-adding removed ones. Changes to exclusions wait until it is closed.
+    /// </summary>
+    public static class PlayniteWindows
+    {
+        /// <summary>For tests: replaces looking at Playnite's open windows.</summary>
+        public static Func<bool> SettingsOpenOverride { get; set; }
+
+        public static bool SettingsOpen()
+        {
+            if (SettingsOpenOverride != null)
+            {
+                return SettingsOpenOverride();
+            }
+
+            var app = System.Windows.Application.Current;
+            return app != null && app.Windows.OfType<System.Windows.Window>().Any(w => w.GetType().Name == "SettingsWindow" && w.IsVisible);
+        }
+
+        public const string SettingsOpenMessage =
+            "Playnite's Settings window is open. It saves its own copy of the import exclusions when closed with Save, " +
+            "which would undo this change. Ask the user to close it, then try again. Nothing was changed.";
+
+        /// <summary>Must run on the UI thread.</summary>
+        public static void EnsureSettingsClosed()
+        {
+            if (SettingsOpen())
+            {
+                throw new McpToolException(SettingsOpenMessage);
+            }
+        }
+    }
+
     public class ListImportExclusionsTool : IMcpTool
     {
         public const int MaxLimit = 500;
@@ -197,6 +231,8 @@ namespace PlayniteMcp.Tools
                 {
                     throw new McpToolException(WriteTool.GateClosedMessage);
                 }
+
+                PlayniteWindows.EnsureSettingsClosed();
 
                 // Every id must resolve before anything is removed.
                 var collection = api.Database.ImportExclusions;
@@ -346,6 +382,8 @@ namespace PlayniteMcp.Tools
                 {
                     throw new McpToolException(WriteTool.GateClosedMessage);
                 }
+
+                PlayniteWindows.EnsureSettingsClosed();
 
                 // Every entry must be valid before anything is added.
                 var libraries = ExclusionFormat.Libraries(api);

@@ -807,6 +807,11 @@ namespace PlayniteMcp.Tools
                     $"Installed or running games cannot be removed: {string.Join(", ", busy.Select(g => $"'{g.Name}'"))}. Nothing was removed.");
             }
 
+            if (exclude)
+            {
+                PlayniteWindows.EnsureSettingsClosed();
+            }
+
             var exclusions = exclude ? games.Where(g => g.PluginId != Guid.Empty && !string.IsNullOrEmpty(g.GameId)).ToList() : new List<Game>();
             var budget = gate.Budget;
             var planned = games.Count + exclusions.Count;
