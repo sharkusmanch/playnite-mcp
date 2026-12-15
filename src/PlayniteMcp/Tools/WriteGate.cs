@@ -97,8 +97,9 @@ namespace PlayniteMcp.Tools
                         var value = (string)entry["time"];
                         if (DateTime.TryParse(value, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var time) && time > since)
                         {
-                            // A line stands for one change unless it says otherwise (a removal with an import exclusion).
-                            var changes = entry["changes"]?.Type == JTokenType.Integer ? Math.Max(1, (int)entry["changes"]) : 1;
+                            // A line stands for one change unless it says otherwise (a removal with an import exclusion, or
+                            // 0 for the end of a Steam install that was counted when it started).
+                            var changes = entry["changes"]?.Type == JTokenType.Integer ? Math.Max(0, (int)entry["changes"]) : 1;
                             times.AddRange(Enumerable.Repeat(time, changes));
                         }
                     }

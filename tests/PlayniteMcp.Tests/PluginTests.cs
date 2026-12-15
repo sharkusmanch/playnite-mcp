@@ -61,9 +61,9 @@ namespace PlayniteMcp.Tests
 
         private string SavedReadOnlyToken() => TokenProtection.Unprotect(Saved().ProtectedReadOnlyToken);
 
-        private void Load(bool enabled = true, bool writes = false)
+        private void Load(bool enabled = true, bool writes = false, bool gameControl = false)
         {
-            data.Write(ConfigPath, JsonConvert.SerializeObject(new StoredSettings { Enabled = enabled, Port = port, ProtectedToken = TokenProtection.Protect("tok"), ProtectedReadOnlyToken = TokenProtection.Protect("ro"), AllowModifications = writes }));
+            data.Write(ConfigPath, JsonConvert.SerializeObject(new StoredSettings { Enabled = enabled, Port = port, ProtectedToken = TokenProtection.Protect("tok"), ProtectedReadOnlyToken = TokenProtection.Protect("ro"), AllowModifications = writes, AllowGameControl = gameControl }));
             plugin = new PlayniteMcpPlugin(playnite.Api);
         }
 
@@ -117,9 +117,78 @@ namespace PlayniteMcp.Tests
                 "get_library_stats", "get_library_health", "search_games", "get_game", "fetch_metadata", "list_values", "get_recently_played", "get_most_played",
                 "get_playnite_info", "get_running_game", "list_emulators", "find_duplicates", "find_metadata_gaps", "set_completion_status", "add_tags", "remove_tags", "set_favorite", "set_hidden", "set_user_score", "append_note",
                 "update_game_metadata", "set_game_image", "remove_games", "list_filter_presets", "save_filter_preset", "delete_filter_presets",
-                "apply_filter_preset", "select_games", "list_import_exclusions", "add_import_exclusions", "remove_import_exclusions"
+                "apply_filter_preset", "select_games", "list_import_exclusions", "add_import_exclusions", "remove_import_exclusions",
+                "get_install_status", "install_game", "uninstall_game", "start_game"
             }));
-            Assert.That(tools.Count(t => ((string)t["description"]).StartsWith("[Disabled")), Is.EqualTo(writes ? 0 : 16));
+            // Game control is off by default, so its three tools stay disabled even with modifications allowed.
+            Assert.That(tools.Count(t => ((string)t["description"]).StartsWith("[Disabled")), Is.EqualTo(writes ? 3 : 19));
+            Assert.That(((string)init["instructions"]).Contains("Game control is currently disabled"), Is.True);
+        }
+
+        [Test]
+        public void GameControl_IsOffByDefaultAndSavedSeparately()
+        {
+            plugin = new PlayniteMcpPlugin(playnite.Api);
+            Assert.That(Saved().AllowGameControl, Is.False);
+
+            plugin = null;
+            Load(writes: true);
+            var settings = ViewModel();
+            Assert.That(settings.AllowGameControl, Is.False);
+            settings.AllowGameControl = true;
+            settings.CancelEdit();
+            Assert.That(settings.AllowGameControl, Is.False);
+
+            settings.AllowGameControl = true;
+            settings.EndEdit();
+            Assert.That((Saved().AllowGameControl, Saved().AllowModifications), Is.EqualTo((true, true)));
+            Assert.That(ViewModel().AllowGameControl, Is.True);
+        }
+
+        [Test]
+        public void GameControlCall_RunsOnlyWithBothSettings()
+        {
+            var game = playnite.Game("Not Installed");
+            var call = "{\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"start_game\",\"arguments\":{\"id\":\"" + game.Id + "\"}}}";
+            Load(writes: true);
+            plugin.OnApplicationStarted(null);
+            Assert.That((string)Rpc(port, "tok", call)["result"]["content"][0]["text"], Is.EqualTo(McpHandler.GameControlDisabledMessage));
+
+            var settings = ViewModel();
+            settings.AllowGameControl = true;
+            settings.EndEdit();
+            var tools = Rpc(port, "tok", "{\"id\":1,\"method\":\"tools/list\"}")["result"]["tools"];
+            Assert.That(tools.Count(t => ((string)t["description"]).StartsWith("[Disabled")), Is.EqualTo(0));
+            Assert.That((string)Rpc(port, "tok", "{\"id\":1,\"method\":\"initialize\"}")["result"]["instructions"], Does.Not.Contain("Game control is currently disabled"));
+
+            // The tool itself now runs, and refuses because the game is not installed.
+            var reply = Rpc(port, "tok", call)["result"];
+            Assert.That((string)reply["content"][0]["text"], Is.EqualTo("'Not Installed' is not installed; install it first (install_game). Nothing was started."));
+            playnite.Api.DidNotReceive().StartGame(Arg.Any<Guid>());
+
+            settings.AllowModifications = false;
+            settings.EndEdit();
+            Assert.That((string)Rpc(port, "tok", call)["result"]["content"][0]["text"], Is.EqualTo(McpHandler.GameControlAndWritesDisabledMessage));
+        }
+
+        [Test]
+        public void Restart_StopsTheSteamWatchers()
+        {
+            var field = typeof(PlayniteMcpPlugin).GetField("steamWatchers", BindingFlags.Instance | BindingFlags.NonPublic);
+            Load(writes: true, gameControl: true);
+            plugin.OnApplicationStarted(null);
+            var before = (PlayniteMcp.Tools.SteamWatchers)field.GetValue(plugin);
+            Assert.That(before, Is.Not.Null);
+
+            ViewModel().EndEdit();
+
+            // A stopped registry refuses new watchers before it touches Steam.
+            Assert.That(before.Watch(Guid.NewGuid(), "G", 1, PlayniteMcp.Tools.WatchKind.Install, "install_game", "c"), Is.Null);
+            Assert.That(field.GetValue(plugin), Is.Not.Null.And.Not.SameAs(before));
+
+            plugin.OnApplicationStopped(null);
+            Assert.That(field.GetValue(plugin), Is.Null);
+            plugin = null;
         }
 
         [Test]
@@ -304,7 +373,7 @@ namespace PlayniteMcp.Tests
 
             Assert.That((string)Rpc(port, "ro", "{\"id\":1,\"method\":\"initialize\"}")["result"]["instructions"], Does.EndWith("write tools will refuse to run."));
             var tools = Rpc(port, "ro", "{\"id\":1,\"method\":\"tools/list\"}")["result"]["tools"];
-            Assert.That(tools.Count(t => ((string)t["description"]).StartsWith("[Disabled: this connection uses the read-only access token.]")), Is.EqualTo(16));
+            Assert.That(tools.Count(t => ((string)t["description"]).StartsWith("[Disabled: this connection uses the read-only access token.]")), Is.EqualTo(19));
             Assert.That((bool)Rpc(port, "ro", "{\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"get_library_stats\"}}")["result"]["isError"], Is.False);
 
             var refused = Rpc(port, "ro", call)["result"];

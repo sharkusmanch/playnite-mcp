@@ -19,6 +19,14 @@ namespace PlayniteMcp.Mcp
     {
     }
 
+    /// <summary>
+    /// A tool that acts on the PC (installs, uninstalls or starts games); needs "Allow game control" as well as
+    /// "Allow modifications" and the full-access token.
+    /// </summary>
+    public interface IMcpGameControlTool : IMcpWriteTool
+    {
+    }
+
     /// <summary>Thrown by tools for invalid input; reported back to the model as a tool error.</summary>
     public class McpToolException : System.Exception
     {

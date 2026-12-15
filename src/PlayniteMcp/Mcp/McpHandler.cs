@@ -28,17 +28,55 @@ namespace PlayniteMcp.Mcp
         private const string WritesDisabledNote =
             "[Disabled: requires \"Allow modifications\" in the Playnite MCP Server extension settings.] ";
 
+        public const string GameControlDisabledMessage =
+            "Game control is disabled. Ask the user to enable \"Allow game control\" in Playnite: " +
+            "Add-ons > Extensions settings > Generic > Playnite MCP Server, then save. Nothing was installed, uninstalled or started.";
+
+        public const string GameControlAndWritesDisabledMessage =
+            "Game control is disabled. Ask the user to enable both \"Allow modifications\" and \"Allow game control\" in Playnite: " +
+            "Add-ons > Extensions settings > Generic > Playnite MCP Server, then save. Nothing was installed, uninstalled or started.";
+
+        private const string GameControlDisabledNote =
+            "[Disabled: requires \"Allow game control\" in the Playnite MCP Server extension settings.] ";
+
+        private const string GameControlAndWritesDisabledNote =
+            "[Disabled: requires \"Allow modifications\" and \"Allow game control\" in the Playnite MCP Server extension settings.] ";
+
         private readonly string serverVersion;
         private readonly string instructions;
         private readonly bool allowWrites;
+        private readonly bool allowGameControl;
         private readonly Dictionary<string, IMcpTool> tools;
 
-        public McpHandler(string serverVersion, string instructions, bool allowWrites, IEnumerable<IMcpTool> tools)
+        public McpHandler(string serverVersion, string instructions, bool allowWrites, IEnumerable<IMcpTool> tools, bool allowGameControl = false)
         {
             this.serverVersion = serverVersion;
             this.instructions = instructions;
             this.allowWrites = allowWrites;
+            this.allowGameControl = allowGameControl;
             this.tools = tools.ToDictionary(t => t.Name);
+        }
+
+        /// <summary>Why a tool is disabled for this connection, as a note before its description; null when it can run.</summary>
+        private string DisabledNote(IMcpTool tool, bool canWrite)
+        {
+            if (!(tool is IMcpWriteTool))
+            {
+                return null;
+            }
+
+            if (!canWrite)
+            {
+                return ReadOnlyAccessNote;
+            }
+
+            var control = tool is IMcpGameControlTool;
+            if (!allowWrites)
+            {
+                return control && !allowGameControl ? GameControlAndWritesDisabledNote : WritesDisabledNote;
+            }
+
+            return control && !allowGameControl ? GameControlDisabledNote : null;
         }
 
         /// <summary>
@@ -122,11 +160,10 @@ namespace PlayniteMcp.Mcp
             foreach (var tool in tools.Values)
             {
                 // Write tools stay listed when disabled so the model can tell the user how to enable them.
-                var note = !(tool is IMcpWriteTool) ? null : !canWrite ? ReadOnlyAccessNote : !allowWrites ? WritesDisabledNote : null;
                 list.Add(new JObject
                 {
                     ["name"] = tool.Name,
-                    ["description"] = note + tool.Description,
+                    ["description"] = DisabledNote(tool, canWrite) + tool.Description,
                     // Tools share one schema instance; adding it to the array would re-parent it.
                     ["inputSchema"] = tool.InputSchema.DeepClone(),
                     ["annotations"] = new JObject { ["readOnlyHint"] = !(tool is IMcpWriteTool) }
@@ -155,9 +192,14 @@ namespace PlayniteMcp.Mcp
                 return ToolResult(ReadOnlyAccessMessage, isError: true);
             }
 
+            if (tool is IMcpGameControlTool && !allowGameControl)
+            {
+                return ToolResult(allowWrites ? GameControlDisabledMessage : GameControlAndWritesDisabledMessage, isError: true);
+            }
+
             if (tool is IMcpWriteTool && !allowWrites)
             {
-                return ToolResult(WritesDisabledMessage, isError: true);
+                return ToolResult(tool is IMcpGameControlTool ? GameControlAndWritesDisabledMessage : WritesDisabledMessage, isError: true);
             }
 
             // A non-object here must not fall back to {}: the tool would run as if no filter was given.
