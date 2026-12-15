@@ -18,6 +18,9 @@ namespace PlayniteMcp
         private McpHttpServer server;
         private WriteGate writeGate;
         private SteamWatchers steamWatchers;
+
+        /// <summary>Lives with the plugin, so get_running_game still knows the last update after a settings save restarts the server.</summary>
+        private readonly LibraryUpdates libraryUpdates = new LibraryUpdates(LibraryUpdater.BindToPlaynite);
         private readonly ChangeBudget changeBudget = new ChangeBudget(McpSettings.DefaultMaxChangesPerHour);
 
         public override Guid Id { get; } = Guid.Parse("91541e68-421b-45d8-9e16-aa33d1ff269b");
@@ -173,7 +176,7 @@ namespace PlayniteMcp
                 new GetRecentlyPlayedTool(search),
                 new GetMostPlayedTool(search),
                 new GetPlayniteInfoTool(PlayniteApi),
-                new GetRunningGameTool(PlayniteApi),
+                new GetRunningGameTool(PlayniteApi, libraryUpdates),
                 new ListEmulatorsTool(PlayniteApi),
                 new FindDuplicatesTool(PlayniteApi),
                 new FindMetadataGapsTool(PlayniteApi),
@@ -195,6 +198,7 @@ namespace PlayniteMcp
                 new ListImportExclusionsTool(PlayniteApi),
                 new AddImportExclusionsTool(PlayniteApi, gate),
                 new RemoveImportExclusionsTool(PlayniteApi, gate),
+                new UpdateLibraryTool(PlayniteApi, gate, libraryUpdates),
                 new GetInstallStatusTool(PlayniteApi, watchers, Settings.DefaultSteamLibrary),
                 new InstallGameTool(PlayniteApi, gate, watchers, defaultLibrary: Settings.DefaultSteamLibrary),
                 new UninstallGameTool(PlayniteApi, gate, watchers),

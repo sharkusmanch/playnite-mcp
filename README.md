@@ -136,6 +136,7 @@ Each call reports which games were updated, unchanged, failed to save or not fou
 | `save_filter_preset` | Create a filter preset or change one: each filter key given replaces that condition, `null` removes it, the rest stay (or `replace_filter`). Also name, sorting, grouping and fullscreen quick selection. The previous version is journaled. |
 | `delete_filter_presets` | Delete up to 10 filter presets; games are not changed. Each deleted preset is journaled in `save_filter_preset`'s form, so it can be re-created. |
 | `add_import_exclusions` / `remove_import_exclusions` | Add up to 50 import exclusions (store id and library add-on), so library updates skip those games, or remove them by id so the next library update imports the games again. Games already in the library are not removed. Each removed exclusion is journaled in `add_import_exclusions`' form, so it can be re-added. |
+| `update_library` | Runs Playnite's library update, like *Menu > Update game library*: imports new games and refreshes install state from library add-ons, and runs the emulator scanners. `libraries` limits it to some add-ons (one after another), `emulated` turns the scanners on or off, and `wait_seconds` waits for the result and lists the games added. It runs in Playnite's background task with its progress bar, metadata download for new games and add-on events; `get_running_game` shows its progress and, afterwards, what it added. The SDK has no call for this, so it uses Playnite's own code; see *Playnite internals* below. |
 | `apply_filter_preset` | Changes the view, not the library: shows a filter preset in Playnite's library view and reports the preset that was active before. Applying the active preset again shows edits made with `save_filter_preset` (Playnite itself ignores re-applying the active preset). |
 | `select_games` | Changes the view, not the library: selects up to 50 games in the library view, for example to show what an assistant just changed. Games the current filter hides can't be shown and are reported as `not_shown`. In fullscreen mode only the first game is selected. |
 
@@ -161,6 +162,12 @@ Playnite's Steam add-on only watches installs it started itself. So for each Ste
 **Untested:** a game that shows a EULA or another prompt before it installs may wait for someone at the PC.
 
 **Other launchers** (Epic, GOG, Xbox, emulators, ...) go through Playnite's own install, uninstall and play actions. The launcher, or Playnite itself (for example to ask which play action to use), may show a dialog on the PC that someone has to answer there. If Playnite is still waiting after a few seconds, the call returns `waiting_for_confirmation` with `needs_confirmation: true` and leaves the remaining games of that call alone. Until that request finishes, further install, uninstall or start calls for the same game are refused, so a repeated call never asks Playnite twice.
+
+### Playnite internals
+
+`update_library` calls Playnite's own `MainViewModelBase.UpdateLibrary` through reflection, because the SDK has no library update. The members it needs are listed in `LibraryUpdater.Contract` (src/PlayniteMcp/Tools/LibraryUpdateTools.cs). If a Playnite version lacks any of them, the tool refuses and names what is missing; everything else keeps working.
+
+`PlayniteInternalsContractTests` reads the real `Playnite.dll` (as metadata, so its 32-bit build is no obstacle) and fails if any contract member is gone or has changed. Locally it uses the installed Playnite, or the folder in `PLAYNITE_DIR`. CI downloads the Playnite release the extension targets, and every Monday it also checks the newest Playnite release, so a Playnite update that breaks the tool fails a build before it reaches you.
 
 ## Privacy and security
 

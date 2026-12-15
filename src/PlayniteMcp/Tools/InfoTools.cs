@@ -205,9 +205,12 @@ namespace PlayniteMcp.Tools
     {
         private readonly IPlayniteAPI api;
 
-        public GetRunningGameTool(IPlayniteAPI api)
+        private readonly LibraryUpdates libraryUpdates;
+
+        public GetRunningGameTool(IPlayniteAPI api, LibraryUpdates libraryUpdates = null)
         {
             this.api = api;
+            this.libraryUpdates = libraryUpdates;
         }
 
         public string Name => "get_running_game";
@@ -215,7 +218,7 @@ namespace PlayniteMcp.Tools
         public string Description =>
             "Games Playnite is running, launching, installing or uninstalling right now; 'playing' is true when one is " +
             "running or launching. Check it before anything that would disturb the user's game. last_activity of a running " +
-            "game is when it started.";
+            "game is when it started. 'library_update' shows a running library update and the last one update_library started.";
 
         public JObject InputSchema => new JObject
         {
@@ -246,11 +249,18 @@ namespace PlayniteMcp.Tools
                 rows.Add(row);
             }
 
-            return new JObject
+            var result = new JObject
             {
                 ["playing"] = active.Any(x => x.State == "running" || x.State == "launching"),
                 ["games"] = rows
             };
+            var update = libraryUpdates == null ? null : PresetFormat.OnUiThread(api, () => libraryUpdates.Describe(api));
+            if (update != null)
+            {
+                result["library_update"] = update;
+            }
+
+            return result;
         }
 
         private static string State(Game game) =>
