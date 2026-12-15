@@ -57,6 +57,8 @@ namespace PlayniteMcp.Tools
 
         public List<Game> Games { get; }
 
+        public IGameDatabaseAPI Database => db;
+
         public LibraryIndex(IGameDatabaseAPI db)
         {
             this.db = db;

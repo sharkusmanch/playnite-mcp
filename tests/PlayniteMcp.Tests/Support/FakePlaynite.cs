@@ -79,7 +79,7 @@ namespace PlayniteMcp.Tests
         }
 
         public T Add(string itemName) => Add(itemName, (i, n) => string.Equals(i.Name, n, StringComparison.InvariantCultureIgnoreCase));
-        public void Add(T item) => items.Add(item);
+        public void Add(T item) { items.Add(item); ThrowAfterChange?.Invoke(); }
         public void Add(IEnumerable<T> newItems) => items.AddRange(newItems);
         /// <summary>When it returns true for an item, Update throws as if saving it failed.</summary>
         public Func<T, bool> FailUpdate { get; set; } = _ => false;
@@ -92,7 +92,19 @@ namespace PlayniteMcp.Tests
             }
 
             Updates.Add((item, Thread.CurrentThread, IsBuffered()));
+
+            // Like Playnite: a different object with the same id is saved and then copied onto the stored one.
+            var stored = Get(item.Id);
+            if (stored != null && !ReferenceEquals(stored, item))
+            {
+                JsonConvert.PopulateObject(JsonConvert.SerializeObject(item), stored, new JsonSerializerSettings { ObjectCreationHandling = ObjectCreationHandling.Replace });
+            }
+
+            ThrowAfterChange?.Invoke();
         }
+
+        /// <summary>Throws after an Add, Update or Remove went through, like another add-on's event handler failing.</summary>
+        public Action ThrowAfterChange { get; set; }
         public int Count => items.Count;
         public bool IsReadOnly => false;
         /// <summary>Enumerate in a different order every time, as nothing guarantees Playnite's order.</summary>
@@ -139,7 +151,9 @@ namespace PlayniteMcp.Tests
                 throw new System.IO.IOException("Database locked");
             }
 
-            return items.RemoveAll(i => i.Id == id) > 0;
+            var removed = items.RemoveAll(i => i.Id == id) > 0;
+            ThrowAfterChange?.Invoke();
+            return removed;
         }
         public bool Remove(T item) => throw new NotImplementedException();
         public bool Remove(IEnumerable<T> removed) => throw new NotImplementedException();
@@ -172,6 +186,54 @@ namespace PlayniteMcp.Tests
         public FakeCollection<AgeRating> AgeRatings { get; } = new FakeCollection<AgeRating>(n => new AgeRating(n));
         public FakeCollection<Region> Regions { get; } = new FakeCollection<Region>(n => new Region(n));
         public FakeCollection<Playnite.ImportExclusionItem> ImportExclusions { get; } = new FakeCollection<Playnite.ImportExclusionItem>();
+        public FakeCollection<FilterPreset> FilterPresets { get; } = new FakeCollection<FilterPreset>();
+
+        /// <summary>The preset selected in Playnite's main view.</summary>
+        public Guid ActivePreset { get; set; }
+
+        /// <summary>
+        /// A small part of Playnite's filter matching through its SDK methods: hidden, favorite, installed, tags,
+        /// genres, sources and completion statuses by id or text, libraries, name. Like Playnite's SDK path it ignores
+        /// UseAndFilteringStyle (FromSdkFilterSettings drops it) and throws on a library filter with text and no ids.
+        /// </summary>
+        public bool Matches(Game game, FilterPresetSettings filter)
+        {
+            if (filter.Library != null && !string.IsNullOrEmpty(filter.Library.Text) && filter.Library.Ids == null)
+            {
+                throw new NullReferenceException("Library.Ids");
+            }
+
+            bool List(IdItemFilterItemProperties property, List<Guid> ids, ValueFieldNames names)
+            {
+                if (property == null || (string.IsNullOrEmpty(property.Text) && !(property.Ids?.Count > 0)))
+                {
+                    return true;
+                }
+
+                if (!string.IsNullOrEmpty(property.Text))
+                {
+                    var texts = property.Text.Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries).Select(t => t.Trim());
+                    return texts.Any(t => (ids ?? new List<Guid>()).Any(id => names(id)?.IndexOf(t, StringComparison.OrdinalIgnoreCase) >= 0));
+                }
+
+                bool Has(Guid id) => id == Guid.Empty ? !(ids?.Count > 0) : ids?.Contains(id) == true;
+                return property.Ids.Any(Has);
+            }
+
+            List<Guid> One(Guid id) => id == Guid.Empty ? new List<Guid>() : new List<Guid> { id };
+
+            return game.Hidden == filter.Hidden &&
+                (!filter.Favorite || game.Favorite) &&
+                (filter.IsInstalled == filter.IsUnInstalled || game.IsInstalled == filter.IsInstalled) &&
+                (string.IsNullOrEmpty(filter.Name) || game.Name?.IndexOf(filter.Name, StringComparison.OrdinalIgnoreCase) >= 0) &&
+                List(filter.Tag, game.TagIds, id => Tags.Get(id)?.Name) &&
+                List(filter.Genre, game.GenreIds, id => Genres.Get(id)?.Name) &&
+                List(filter.Source, One(game.SourceId), id => Sources.Get(id)?.Name) &&
+                List(filter.CompletionStatuses, One(game.CompletionStatusId), id => Statuses.Get(id)?.Name) &&
+                (filter.Library == null || !(filter.Library.Ids?.Count > 0) || filter.Library.Ids.Contains(game.PluginId));
+        }
+
+        private delegate string ValueFieldNames(Guid id);
 
         /// <summary>Playnite's file storage: AddFile copies here, GetFullFilePath and RemoveFile resolve against it.</summary>
         public string FilesDir { get; } = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "PlayniteMcpTests", "files-" + Guid.NewGuid().ToString("N"));
@@ -211,6 +273,13 @@ namespace PlayniteMcp.Tests
             db.AgeRatings.Returns(AgeRatings);
             db.Regions.Returns(Regions);
             db.ImportExclusions.Returns(ImportExclusions);
+            db.FilterPresets.Returns(FilterPresets);
+            // Only the fuzzy overloads match names like Playnite's library view; the others cut the first letter off.
+            db.GetGameMatchesFilter(Arg.Any<Game>(), Arg.Any<FilterPresetSettings>(), true).Returns(call => Matches(call.ArgAt<Game>(0), call.ArgAt<FilterPresetSettings>(1)));
+            db.GetFilteredGames(Arg.Any<FilterPresetSettings>(), true).Returns(call => Games.Where(g => Matches(g, call.ArgAt<FilterPresetSettings>(0))).ToList());
+            db.GetGameMatchesFilter(Arg.Any<Game>(), Arg.Any<FilterPresetSettings>()).Returns(_ => throw new InvalidOperationException("Use the fuzzy overload."));
+            db.GetFilteredGames(Arg.Any<FilterPresetSettings>()).Returns(_ => throw new InvalidOperationException("Use the fuzzy overload."));
+            db.GetFilteredGames(Arg.Any<FilterPresetSettings>(), false).Returns(_ => throw new InvalidOperationException("Use the fuzzy overload."));
             db.AddFile(Arg.Any<string>(), Arg.Any<Guid>()).Returns(call =>
                 StoreFile(call.ArgAt<Guid>(1), System.IO.File.ReadAllBytes(call.ArgAt<string>(0)), System.IO.Path.GetExtension(call.ArgAt<string>(0))));
             db.GetFullFilePath(Arg.Any<string>()).Returns(call => System.IO.Path.Combine(FilesDir, call.ArgAt<string>(0)));
@@ -238,8 +307,18 @@ namespace PlayniteMcp.Tests
 
             Api.Database.Returns(db);
             Api.MainView.UIDispatcher.Returns(UiThread.Dispatcher);
+            Api.MainView.GetSortedFilterPresets().Returns(_ => FilterPresets.OrderBy(p => p.Name, StringComparer.OrdinalIgnoreCase).ToList());
+            Api.MainView.GetActiveFilterPreset().Returns(_ => ActivePreset);
             Api.Notifications.Messages.Returns(Messages);
             databaseReference.SetValue(null, db);
+        }
+
+        public FilterPreset Preset(string name, Action<FilterPresetSettings> configure = null)
+        {
+            var preset = new FilterPreset { Name = name, Settings = new FilterPresetSettings() };
+            configure?.Invoke(preset.Settings);
+            FilterPresets.Add(preset);
+            return preset;
         }
 
         public void Dispose()

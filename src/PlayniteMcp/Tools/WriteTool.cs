@@ -342,7 +342,7 @@ namespace PlayniteMcp.Tools
             if (filter != null)
             {
                 // Values are created lazily by the change, so refusing here leaves nothing behind.
-                var predicate = GameFilter.Build(filter, index);
+                var predicate = GameFilter.Build(filter, index, out var preset);
                 games = index.Games.Where(predicate).ToList();
                 if (games.Count > MaxFilterMatches)
                 {
@@ -350,7 +350,7 @@ namespace PlayniteMcp.Tools
                 }
 
                 // A filter whose conditions exclude nothing ({"min_playtime_hours": 0}) is almost always a mistake.
-                var hiddenOnly = Args.Bool(filter, "hidden") == true;
+                var hiddenOnly = Args.Bool(filter, "hidden") ?? preset?.Settings?.Hidden ?? false;
                 if (games.Count > 0 && games.Count == index.Games.Count(g => g.Hidden == hiddenOnly))
                 {
                     throw new McpToolException(

@@ -162,11 +162,16 @@ namespace PlayniteMcp
                 new AppendNoteTool(PlayniteApi, gate),
                 new UpdateGameMetadataTool(PlayniteApi, gate),
                 new SetGameImageTool(PlayniteApi, gate),
-                new RemoveGamesTool(PlayniteApi, gate)
+                new RemoveGamesTool(PlayniteApi, gate),
+                new ListFilterPresetsTool(PlayniteApi),
+                new SaveFilterPresetTool(PlayniteApi, gate),
+                new DeleteFilterPresetsTool(PlayniteApi, gate)
             };
 
-            var instructions = "Access to the user's Playnite game library. Use search_games with filters and paging; " +
+            var instructions = "Access to the user's Playnite game library and its saved filter presets. Use search_games with filters and paging; " +
                 "libraries can contain thousands of games. Use list_values to find exact filter values. " +
+                "Filter presets (saved views of the library): list_filter_presets, save_filter_preset, delete_filter_presets; " +
+                "search_games with 'preset' lists a preset's games. " +
                 "Write tools change the user's library: only use them when the user asks for a change, " +
                 "and confirm before changing many games at once. " +
                 "To change many games: run search_games with filters and check the results, then call the write tool with " +

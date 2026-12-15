@@ -17,7 +17,7 @@ namespace PlayniteMcp.Tools
         };
 
         /// <summary>Every argument that is a filter.</summary>
-        public static readonly string[] Keys = new[] { "query" }
+        public static readonly string[] Keys = new[] { "query", "preset" }
             .Concat(ValueField.Filterable.Select(f => f.Key))
             .Concat(new[] { "installed", "favorite", "hidden", "last_played_after", "last_played_before" })
             .Concat(rangeKeys)
@@ -26,6 +26,8 @@ namespace PlayniteMcp.Tools
         public static void AddSchema(JObject properties)
         {
             properties["query"] = Prop("string", "Case-insensitive, accent-insensitive substring of the game name.");
+            properties["preset"] = Prop("string", "Games a Playnite filter preset shows (name or id; see list_filter_presets), matched by Playnite. " +
+                "Its own hidden setting applies unless 'hidden' is given.");
             foreach (var field in ValueField.Filterable)
             {
                 properties[field.Key] = new JObject
@@ -53,8 +55,12 @@ namespace PlayniteMcp.Tools
         }
 
         /// <summary>A predicate for the filter arguments in <paramref name="args"/>; unknown names are errors.</summary>
-        public static Func<Game, bool> Build(JObject args, LibraryIndex index)
+        public static Func<Game, bool> Build(JObject args, LibraryIndex index) => Build(args, index, out _);
+
+        /// <summary>As <see cref="Build(JObject, LibraryIndex)"/>; <paramref name="preset"/> is the preset 'preset' named, if any.</summary>
+        public static Func<Game, bool> Build(JObject args, LibraryIndex index, out FilterPreset preset)
         {
+            preset = null;
             var filters = new List<Func<Game, bool>>();
             var query = LibraryIndex.SearchableQuery(Args.String(args, "query"), "query");
             if (query != null)
@@ -74,7 +80,20 @@ namespace PlayniteMcp.Tools
 
             AddBool(filters, Args.Bool(args, "installed"), g => g.IsInstalled);
             AddBool(filters, Args.Bool(args, "favorite"), g => g.Favorite);
-            AddBool(filters, Args.Bool(args, "hidden") ?? false, g => g.Hidden);
+            var presetName = Args.String(args, "preset");
+            if (presetName != null)
+            {
+                // Playnite decides which games a preset shows, with its own rules (name matching, "None" values, ...).
+                preset = PresetFormat.Find(index.Database, presetName.Trim(), "preset");
+                filters.Add(PresetFormat.Matcher(index, preset.Settings));
+            }
+
+            // A preset has its own hidden setting; otherwise hidden games are left out unless asked for.
+            var hidden = Args.Bool(args, "hidden");
+            if (hidden != null || presetName == null)
+            {
+                AddBool(filters, hidden ?? false, g => g.Hidden);
+            }
 
             AddRange(filters, args, "min_playtime_hours", "max_playtime_hours", g => g.Playtime / 3600.0);
             AddRange(filters, args, "min_release_year", "max_release_year", g => g.ReleaseDate?.Year);
