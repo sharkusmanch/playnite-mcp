@@ -17,6 +17,7 @@ namespace PlayniteMcp
         private string token;
         private string readOnlyToken;
         private bool allowModifications;
+        private int maxChangesPerHour;
 
         public McpSettingsViewModel(PlayniteMcpPlugin plugin)
         {
@@ -60,6 +61,12 @@ namespace PlayniteMcp
         {
             get => allowModifications;
             set => SetValue(ref allowModifications, value);
+        }
+
+        public int MaxChangesPerHour
+        {
+            get => maxChangesPerHour;
+            set => SetValue(ref maxChangesPerHour, value);
         }
 
         public string Status => plugin.ServerStatus;
@@ -123,6 +130,7 @@ namespace PlayniteMcp
             settings.Token = Token;
             settings.ReadOnlyToken = ReadOnlyToken;
             settings.AllowModifications = AllowModifications;
+            settings.MaxChangesPerHour = MaxChangesPerHour;
             plugin.ApplySettings(settings);
         }
 
@@ -137,6 +145,11 @@ namespace PlayniteMcp
             if (string.IsNullOrWhiteSpace(Token))
             {
                 errors.Add("Access token must not be empty.");
+            }
+
+            if (MaxChangesPerHour < 0 || MaxChangesPerHour > 100000)
+            {
+                errors.Add("Changes per hour must be between 0 (no limit) and 100000.");
             }
 
             if (string.IsNullOrWhiteSpace(ReadOnlyToken))
@@ -158,6 +171,7 @@ namespace PlayniteMcp
             Token = settings.Token;
             ReadOnlyToken = settings.ReadOnlyToken;
             AllowModifications = settings.AllowModifications;
+            MaxChangesPerHour = settings.MaxChangesPerHour;
         }
 
         private static void Copy(string text)

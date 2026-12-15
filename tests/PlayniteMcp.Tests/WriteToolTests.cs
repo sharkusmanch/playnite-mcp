@@ -100,11 +100,99 @@ namespace PlayniteMcp.Tests
         }
 
         [Test]
-        [KnownBug("WriteTool.cs:109 removes duplicate ids by spelling, so the same id in upper case is changed twice")]
         public void RepeatedIdInAnotherCase_IsChangedOnce()
         {
             new AppendNoteTool(playnite.Api).Run("{'ids':['" + one.Id + "','{" + one.Id.ToString().ToUpperInvariant() + "}'],'text':'x'}");
             Assert.That(one.Notes, Is.EqualTo("x"));
+        }
+
+        [Test]
+        public void FailedSave_IsReportedAndTheGameIsRestored()
+        {
+            one.Notes = "keep";
+            playnite.Games.FailUpdate = g => g == one;
+            var result = new AppendNoteTool(playnite.Api).Run(Both("'text':'x'"));
+
+            Assert.That((string)result["failed"].Single()["name"], Is.EqualTo("One"));
+            Assert.That((string)result["failed"].Single()["error"], Is.EqualTo("Disk full"));
+            Assert.That(one.Notes, Is.EqualTo("keep"), "the live game must not keep a change that was not saved");
+            Assert.That(Names(result["updated"]), Is.EqualTo("Two"));
+            Assert.That(playnite.BufferDepth, Is.EqualTo(0));
+
+            playnite.Games.FailUpdate = _ => false;
+            var retry = new AppendNoteTool(playnite.Api).Run("{'ids':['" + one.Id + "'],'text':'x'}");
+            Assert.That(Names(retry["updated"]), Is.EqualTo("One"), "a retry must not be reported as unchanged");
+        }
+
+        [Test]
+        public void ClosedGate_RefusesWithoutChangingAnything()
+        {
+            var gate = new WriteGate(new ChangeBudget(0), null);
+            gate.Close();
+            Fails(new SetFavoriteTool(playnite.Api, gate), Both("'favorite':true"), WriteTool.GateClosedMessage);
+            Assert.That(one.Favorite, Is.False);
+        }
+
+        [Test]
+        public void Budget_RefusesACallThatCouldExceedItAndCountsOnlyRealChanges()
+        {
+            var now = new DateTime(2026, 1, 1, 12, 0, 0, DateTimeKind.Utc);
+            var budget = new ChangeBudget(3, () => now);
+            var gate = new WriteGate(budget, null);
+            two.Favorite = true;
+
+            // Two games found, one actually changes.
+            new SetFavoriteTool(playnite.Api, gate).Run(Both("'favorite':true"));
+            Assert.That(budget.Remaining, Is.EqualTo(2));
+
+            new SetHiddenTool(playnite.Api, gate).Run(Both("'hidden':true"));
+            Assert.That(budget.Remaining, Is.EqualTo(0));
+
+            var three = playnite.Game("Three");
+            var refused = Assert.Throws<McpToolException>(() => new SetFavoriteTool(playnite.Api, gate).Run("{'ids':['" + three.Id + "'],'favorite':true}"));
+            Assert.That(refused.Message, Is.EqualTo("This call could change 1 games, but only 0 more game changes are allowed in the next hour " +
+                "(limit 3 per hour, set in the Playnite MCP Server settings). No changes were made."));
+            Assert.That(three.Favorite, Is.False);
+
+            now = now.AddMinutes(61);
+            Assert.That(budget.Remaining, Is.EqualTo(3));
+            new SetFavoriteTool(playnite.Api, gate).Run("{'ids':['" + three.Id + "'],'favorite':true}");
+            Assert.That(three.Favorite, Is.True);
+        }
+
+        [Test]
+        public void Journal_RecordsOldAndNewValuesOfChangedGamesOnly()
+        {
+            using (var dir = new TempDir())
+            {
+                var path = System.IO.Path.Combine(dir.Path, "changes.jsonl");
+                var gate = new WriteGate(new ChangeBudget(0), path);
+                one.UserScore = 40;
+                two.UserScore = 70;
+
+                new SetUserScoreTool(playnite.Api, gate).Run(Both("'score':70"));
+
+                var lines = System.IO.File.ReadAllLines(path);
+                Assert.That(lines, Has.Length.EqualTo(1));
+                var entry = Json.Parse(lines[0]);
+                Assert.That((string)entry["tool"], Is.EqualTo("set_user_score"));
+                Assert.That((string)entry["id"], Is.EqualTo(one.Id.ToString()));
+                Assert.That(((int)entry["before"], (int)entry["after"]), Is.EqualTo((40, 70)));
+                Assert.That(DateTime.TryParse((string)entry["time"], out _), Is.True);
+            }
+        }
+
+        [Test]
+        public void Journal_ThatGrowsTooLarge_IsRotated()
+        {
+            using (var dir = new TempDir())
+            {
+                var path = System.IO.Path.Combine(dir.Path, "changes.jsonl");
+                System.IO.File.WriteAllText(path, new string('x', (int)WriteGate.MaxJournalBytes + 1));
+                new WriteGate(new ChangeBudget(0), path).Journal(new[] { new JObject { ["a"] = 1 } });
+                Assert.That(System.IO.File.ReadAllText(path), Is.EqualTo("{\"a\":1}\n"));
+                Assert.That(new System.IO.FileInfo(System.IO.Path.Combine(dir.Path, "changes.1.jsonl")).Length, Is.EqualTo(WriteGate.MaxJournalBytes + 1));
+            }
         }
 
         [Test]
@@ -159,7 +247,6 @@ namespace PlayniteMcp.Tests
         public void AddTags_RequiresTags() => Fails(new AddTagsTool(playnite.Api), Both("'tags':[]"), "'tags' is required.");
 
         [Test]
-        [KnownBug("WriteTools.cs:62 creates tags before any game is looked up, so a call that changes no game still adds tags to the library")]
         public void AddTags_WhenNoGameIsFound_CreatesNoTags()
         {
             new AddTagsTool(playnite.Api).Run("{'ids':['" + Guid.NewGuid() + "'],'tags':['Orphan']}");

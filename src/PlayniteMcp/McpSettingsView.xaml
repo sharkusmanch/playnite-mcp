@@ -50,6 +50,12 @@
             <CheckBox Content="Allow modifications" IsChecked="{Binding AllowModifications}" Margin="0,20,0,0" />
             <TextBlock Margin="0,6,0,0" TextWrapping="Wrap" Opacity="0.75"
                        Text="Lets connected AI assistants change completion status, tags, favorite and hidden flags, user score and notes. When off, assistants still see these tools, but they refuse to run and tell the assistant to ask you to enable this option." />
+            <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
+                <TextBlock Text="Most game changes per hour:" VerticalAlignment="Center" Margin="0,0,10,0" />
+                <TextBox Width="80" Text="{Binding MaxChangesPerHour, UpdateSourceTrigger=PropertyChanged}" />
+            </StackPanel>
+            <TextBlock Margin="0,6,0,0" TextWrapping="Wrap" Opacity="0.75"
+                       Text="0 means no limit. A call that could go over the limit is refused before anything changes. Every change is recorded with its old value in changes.jsonl in this extension's data folder." />
 
             <TextBlock Text="Claude Code" FontWeight="Bold" Margin="0,25,0,6" />
             <TextBlock TextWrapping="Wrap" Opacity="0.75" Margin="0,0,0,6"

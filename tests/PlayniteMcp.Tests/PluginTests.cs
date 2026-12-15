@@ -305,6 +305,86 @@ namespace PlayniteMcp.Tests
         }
 
         [Test]
+        public void WriteQueuedWhileModificationsAreTurnedOff_DoesNotRun()
+        {
+            var game = playnite.Game("G");
+            var call = "{\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"set_favorite\",\"arguments\":{\"ids\":[\"" + game.Id + "\"],\"favorite\":true}}}";
+            Load(writes: true);
+            plugin.OnApplicationStarted(null);
+            var settings = ViewModel();
+
+            using (var release = new System.Threading.ManualResetEventSlim())
+            {
+                // The UI thread is busy; the user saves settings with modifications off while the write waits for it.
+                UiThread.Dispatcher.BeginInvoke(new Action(() =>
+                {
+                    release.Wait(10000);
+                    settings.AllowModifications = false;
+                    settings.EndEdit();
+                }));
+                var write = System.Threading.Tasks.Task.Run(() =>
+                {
+                    try
+                    {
+                        return Http.Send($"http://127.0.0.1:{port}/mcp", HttpMethod.Post, call, ("Authorization", "Bearer tok")).Text();
+                    }
+                    catch (HttpRequestException)
+                    {
+                        // The restart may cut the connection; what matters is that nothing changed.
+                        return null;
+                    }
+                });
+                System.Threading.Thread.Sleep(500);
+                release.Set();
+
+                var reply = write.Result;
+                // The write was queued at Send priority before this, so it has run once the UI thread reaches idle.
+                UiThread.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ContextIdle);
+                Assert.That(game.Favorite, Is.False);
+                if (reply != null)
+                {
+                    Assert.That(reply, Does.Contain("Modifications were turned off"));
+                }
+            }
+        }
+
+        [Test]
+        public void ChangeLimit_IsSavedAndWritesAreJournalled()
+        {
+            var game = playnite.Game("G");
+            Load(writes: true);
+            var settings = ViewModel();
+            settings.MaxChangesPerHour = 1;
+            settings.EndEdit();
+            Assert.That(Saved().MaxChangesPerHour, Is.EqualTo(1));
+
+            var call = "{\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"set_favorite\",\"arguments\":{\"ids\":[\"" + game.Id + "\"],\"favorite\":%V%}}}";
+            Assert.That((bool)Rpc(port, "tok", call.Replace("%V%", "true"))["result"]["isError"], Is.False);
+            var refused = Rpc(port, "tok", call.Replace("%V%", "false"))["result"];
+            Assert.That((string)refused["content"][0]["text"], Does.StartWith("This call could change 1 games, but only 0 more"));
+
+            // Restarting the server (saving settings) must not reset the hourly budget.
+            settings.EndEdit();
+            Assert.That((string)Rpc(port, "tok", call.Replace("%V%", "false"))["result"]["content"][0]["text"], Does.StartWith("This call could change 1 games"));
+
+            var journal = File.ReadAllLines(Path.Combine(data.Path, @"91541e68-421b-45d8-9e16-aa33d1ff269b\changes.jsonl"));
+            Assert.That(journal, Has.Length.EqualTo(1));
+            Assert.That((bool)Json.Parse(journal[0])["after"], Is.True);
+        }
+
+        [TestCase(-1, "Changes per hour must be between 0 (no limit) and 100000.")]
+        [TestCase(0, "")]
+        [TestCase(100001, "Changes per hour must be between 0 (no limit) and 100000.")]
+        public void VerifySettings_ChangeLimit(int limit, string expected)
+        {
+            Load();
+            var settings = ViewModel();
+            settings.MaxChangesPerHour = limit;
+            settings.VerifySettings(out var errors);
+            Assert.That(string.Join("|", errors), Is.EqualTo(expected));
+        }
+
+        [Test]
         public void SettingsView_Loads()
         {
             Load();

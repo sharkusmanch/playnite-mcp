@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Windows.Controls;
 using Playnite.SDK;
 using Playnite.SDK.Events;
@@ -15,6 +16,8 @@ namespace PlayniteMcp
         private const string ServerErrorNotificationId = "PlayniteMcp_ServerError";
 
         private McpHttpServer server;
+        private WriteGate writeGate;
+        private readonly ChangeBudget changeBudget = new ChangeBudget(McpSettings.DefaultMaxChangesPerHour);
 
         public override Guid Id { get; } = Guid.Parse("91541e68-421b-45d8-9e16-aa33d1ff269b");
 
@@ -47,6 +50,7 @@ namespace PlayniteMcp
                 Enabled = stored.Enabled,
                 Port = stored.Port,
                 AllowModifications = stored.AllowModifications,
+                MaxChangesPerHour = Math.Max(0, stored.MaxChangesPerHour),
                 Token = TokenProtection.Unprotect(stored.ProtectedToken) ?? stored.Token,
                 ReadOnlyToken = TokenProtection.Unprotect(stored.ProtectedReadOnlyToken)
             };
@@ -78,6 +82,7 @@ namespace PlayniteMcp
                 Enabled = settings.Enabled,
                 Port = settings.Port,
                 AllowModifications = settings.AllowModifications,
+                MaxChangesPerHour = settings.MaxChangesPerHour,
                 ProtectedToken = TokenProtection.Protect(settings.Token),
                 ProtectedReadOnlyToken = TokenProtection.Protect(settings.ReadOnlyToken)
             });
@@ -121,6 +126,9 @@ namespace PlayniteMcp
                 return;
             }
 
+            changeBudget.MaxChangesPerHour = Settings.MaxChangesPerHour;
+            writeGate = new WriteGate(changeBudget, Path.Combine(GetPluginUserDataPath(), "changes.jsonl"));
+            var gate = writeGate;
             var version = GetType().Assembly.GetName().Version.ToString(3);
             var search = new SearchGamesTool(PlayniteApi);
             var tools = new List<IMcpTool>
@@ -132,13 +140,13 @@ namespace PlayniteMcp
                 new ListValuesTool(PlayniteApi),
                 new GetRecentlyPlayedTool(search),
                 new GetMostPlayedTool(search),
-                new SetCompletionStatusTool(PlayniteApi),
-                new AddTagsTool(PlayniteApi),
-                new RemoveTagsTool(PlayniteApi),
-                new SetFavoriteTool(PlayniteApi),
-                new SetHiddenTool(PlayniteApi),
-                new SetUserScoreTool(PlayniteApi),
-                new AppendNoteTool(PlayniteApi)
+                new SetCompletionStatusTool(PlayniteApi, gate),
+                new AddTagsTool(PlayniteApi, gate),
+                new RemoveTagsTool(PlayniteApi, gate),
+                new SetFavoriteTool(PlayniteApi, gate),
+                new SetHiddenTool(PlayniteApi, gate),
+                new SetUserScoreTool(PlayniteApi, gate),
+                new AppendNoteTool(PlayniteApi, gate)
             };
 
             var instructions = "Access to the user's Playnite game library. Use search_games with filters and paging; " +
@@ -177,6 +185,9 @@ namespace PlayniteMcp
 
         private void StopServer()
         {
+            // Called on the UI thread, where queued writes also check the gate.
+            writeGate?.Close();
+            writeGate = null;
             server?.Dispose();
             server = null;
         }

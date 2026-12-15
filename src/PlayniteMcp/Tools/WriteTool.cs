@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Runtime.ExceptionServices;
 using Newtonsoft.Json.Linq;
@@ -16,14 +18,19 @@ namespace PlayniteMcp.Tools
     {
         public const int MaxIds = 200;
 
+        public const string GateClosedMessage =
+            "Modifications were turned off in Playnite before this change could run. No changes were made.";
+
         private static readonly ILogger logger = LogManager.GetLogger();
 
         protected readonly IPlayniteAPI Api;
+        private readonly WriteGate gate;
         private JObject schema;
 
-        protected WriteTool(IPlayniteAPI api)
+        protected WriteTool(IPlayniteAPI api, WriteGate gate = null)
         {
             Api = api;
+            this.gate = gate ?? WriteGate.Unrestricted();
         }
 
         public abstract string Name { get; }
@@ -35,8 +42,12 @@ namespace PlayniteMcp.Tools
         /// <summary>
         /// Validates the arguments and returns the change to apply to one game,
         /// which returns false when the game already had the requested value.
+        /// It is only called for games that exist, so it may create what the change needs (such as tags) lazily.
         /// </summary>
         protected abstract Func<Game, bool> Prepare(JObject args, LibraryIndex index);
+
+        /// <summary>The value this tool changes, as recorded in the change journal.</summary>
+        protected abstract JToken ValueOf(Game game);
 
         public JObject InputSchema
         {
@@ -97,40 +108,100 @@ namespace PlayniteMcp.Tools
             return result;
         }
 
-        private JObject Apply(JObject arguments, System.Collections.Generic.List<string> ids)
+        private JObject Apply(JObject arguments, List<string> ids)
         {
-            var change = Prepare(arguments, new LibraryIndex(Api.Database));
-            var updated = new JArray();
-            var unchanged = new JArray();
-            var notFound = new JArray();
-
-            using (Api.Database.BufferedUpdate())
+            // Checked on the UI thread, where the plugin also closes the gate.
+            if (!gate.IsOpen)
             {
-                foreach (var id in ids.Distinct())
+                throw new McpToolException(GateClosedMessage);
+            }
+
+            var change = Prepare(arguments, new LibraryIndex(Api.Database));
+
+            // Ids are compared as GUIDs, so the same game written in another case or format is changed once.
+            var games = new List<Game>();
+            var seen = new HashSet<Guid>();
+            var notFound = new JArray();
+            foreach (var id in ids)
+            {
+                var game = Guid.TryParse(id, out var guid) ? Api.Database.Games.Get(guid) : null;
+                if (game == null)
                 {
-                    var game = Guid.TryParse(id, out var guid) ? Api.Database.Games.Get(guid) : null;
-                    if (game == null)
-                    {
-                        notFound.Add(id);
-                    }
-                    else if (change(game))
-                    {
-                        Api.Database.Games.Update(game);
-                        updated.Add(Summary(game));
-                    }
-                    else
-                    {
-                        unchanged.Add(Summary(game));
-                    }
+                    notFound.Add(id);
+                }
+                else if (seen.Add(game.Id))
+                {
+                    games.Add(game);
                 }
             }
 
-            logger.Info($"MCP {Name}: {updated.Count} updated, {unchanged.Count} unchanged, {notFound.Count} not found.");
+            var budget = gate.Budget;
+            var remaining = budget.Remaining;
+            if (games.Count > remaining)
+            {
+                throw new McpToolException(
+                    $"This call could change {games.Count} games, but only {remaining} more game changes are allowed in the " +
+                    $"next hour (limit {budget.MaxChangesPerHour} per hour, set in the Playnite MCP Server settings). No changes were made.");
+            }
+
+            var updated = new JArray();
+            var unchanged = new JArray();
+            var failed = new JArray();
+            var journal = new List<JObject>();
+            using (Api.Database.BufferedUpdate())
+            {
+                foreach (var game in games)
+                {
+                    var original = game.GetCopy();
+                    var before = ValueOf(game);
+                    try
+                    {
+                        if (!change(game))
+                        {
+                            unchanged.Add(Summary(game));
+                            continue;
+                        }
+
+                        Api.Database.Games.Update(game);
+                    }
+                    catch (Exception e)
+                    {
+                        // Undo the change on the live object, so the library shows what is actually saved and a
+                        // retry is not reported as unchanged.
+                        original.CopyDiffTo(game);
+                        logger.Error(e, $"MCP {Name} could not change game {game.Id}.");
+                        var summary = Summary(game);
+                        summary["error"] = e.Message;
+                        failed.Add(summary);
+                        continue;
+                    }
+
+                    updated.Add(Summary(game));
+                    journal.Add(new JObject
+                    {
+                        ["time"] = DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture),
+                        ["tool"] = Name,
+                        ["id"] = game.Id.ToString(),
+                        ["name"] = game.Name,
+                        ["before"] = before,
+                        ["after"] = ValueOf(game)
+                    });
+                }
+            }
+
+            budget.Record(updated.Count);
+            gate.Journal(journal);
+            logger.Info($"MCP {Name}: {updated.Count} updated, {unchanged.Count} unchanged, {failed.Count} failed, {notFound.Count} not found.");
 
             var result = new JObject { ["updated"] = updated };
             if (unchanged.Count > 0)
             {
                 result["unchanged"] = unchanged;
+            }
+
+            if (failed.Count > 0)
+            {
+                result["failed"] = failed;
             }
 
             if (notFound.Count > 0)
@@ -160,5 +231,7 @@ namespace PlayniteMcp.Tools
                 ["description"] = description
             };
         }
+
+        protected static JToken Ids(IEnumerable<Guid> ids) => new JArray((ids ?? Enumerable.Empty<Guid>()).Select(id => id.ToString()));
     }
 }

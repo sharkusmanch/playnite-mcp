@@ -10,7 +10,9 @@ namespace PlayniteMcp.Tools
 {
     public class SetCompletionStatusTool : WriteTool
     {
-        public SetCompletionStatusTool(IPlayniteAPI api) : base(api) { }
+        public SetCompletionStatusTool(IPlayniteAPI api, WriteGate gate = null) : base(api, gate) { }
+
+        protected override JToken ValueOf(Game game) => (JToken)(game.CompletionStatusId == Guid.Empty ? null : game.CompletionStatusId.ToString());
 
         public override string Name => "set_completion_status";
 
@@ -43,7 +45,9 @@ namespace PlayniteMcp.Tools
 
     public class AddTagsTool : WriteTool
     {
-        public AddTagsTool(IPlayniteAPI api) : base(api) { }
+        public AddTagsTool(IPlayniteAPI api, WriteGate gate = null) : base(api, gate) { }
+
+        protected override JToken ValueOf(Game game) => Ids(game.TagIds);
 
         public override string Name => "add_tags";
 
@@ -58,13 +62,19 @@ namespace PlayniteMcp.Tools
         protected override Func<Game, bool> Prepare(JObject args, LibraryIndex index)
         {
             var names = Args.StringList(args, "tags") ?? throw new McpToolException("'tags' is required.");
-            var tagIds = names
-                .Select(n => Api.Database.Tags.Add(n, (tag, name) => string.Equals(tag.Name, name, StringComparison.OrdinalIgnoreCase)).Id)
-                .Distinct()
-                .ToList();
 
+            // Tags are created on first use, so a call that finds no game adds nothing to the library.
+            List<Guid> tagIds = null;
             return game =>
             {
+                if (tagIds == null)
+                {
+                    tagIds = names
+                        .Select(n => Api.Database.Tags.Add(n, (tag, name) => string.Equals(tag.Name, name, StringComparison.OrdinalIgnoreCase)).Id)
+                        .Distinct()
+                        .ToList();
+                }
+
                 var missing = tagIds.Where(id => game.TagIds?.Contains(id) != true).ToList();
                 if (missing.Count == 0)
                 {
@@ -79,7 +89,9 @@ namespace PlayniteMcp.Tools
 
     public class RemoveTagsTool : WriteTool
     {
-        public RemoveTagsTool(IPlayniteAPI api) : base(api) { }
+        public RemoveTagsTool(IPlayniteAPI api, WriteGate gate = null) : base(api, gate) { }
+
+        protected override JToken ValueOf(Game game) => Ids(game.TagIds);
 
         public override string Name => "remove_tags";
 
@@ -110,7 +122,9 @@ namespace PlayniteMcp.Tools
 
     public class SetFavoriteTool : WriteTool
     {
-        public SetFavoriteTool(IPlayniteAPI api) : base(api) { }
+        public SetFavoriteTool(IPlayniteAPI api, WriteGate gate = null) : base(api, gate) { }
+
+        protected override JToken ValueOf(Game game) => new JValue(game.Favorite);
 
         public override string Name => "set_favorite";
 
@@ -139,7 +153,9 @@ namespace PlayniteMcp.Tools
 
     public class SetHiddenTool : WriteTool
     {
-        public SetHiddenTool(IPlayniteAPI api) : base(api) { }
+        public SetHiddenTool(IPlayniteAPI api, WriteGate gate = null) : base(api, gate) { }
+
+        protected override JToken ValueOf(Game game) => new JValue(game.Hidden);
 
         public override string Name => "set_hidden";
 
@@ -169,7 +185,9 @@ namespace PlayniteMcp.Tools
 
     public class SetUserScoreTool : WriteTool
     {
-        public SetUserScoreTool(IPlayniteAPI api) : base(api) { }
+        public SetUserScoreTool(IPlayniteAPI api, WriteGate gate = null) : base(api, gate) { }
+
+        protected override JToken ValueOf(Game game) => game.UserScore == null ? JValue.CreateNull() : new JValue(game.UserScore.Value);
 
         public override string Name => "set_user_score";
 
@@ -209,7 +227,9 @@ namespace PlayniteMcp.Tools
     {
         private const int MaxLength = 5000;
 
-        public AppendNoteTool(IPlayniteAPI api) : base(api) { }
+        public AppendNoteTool(IPlayniteAPI api, WriteGate gate = null) : base(api, gate) { }
+
+        protected override JToken ValueOf(Game game) => (JToken)game.Notes ?? JValue.CreateNull();
 
         public override string Name => "append_note";
 

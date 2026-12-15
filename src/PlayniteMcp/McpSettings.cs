@@ -20,6 +20,11 @@ namespace PlayniteMcp
 
         public bool AllowModifications { get; set; } = false;
 
+        /// <summary>Game changes the write tools may make per rolling hour; 0 means no limit.</summary>
+        public int MaxChangesPerHour { get; set; } = DefaultMaxChangesPerHour;
+
+        public const int DefaultMaxChangesPerHour = 500;
+
         public McpSettings Clone()
         {
             return (McpSettings)MemberwiseClone();
@@ -47,6 +52,7 @@ namespace PlayniteMcp
         public bool Enabled { get; set; } = true;
         public int Port { get; set; } = McpSettings.DefaultPort;
         public bool AllowModifications { get; set; } = false;
+        public int MaxChangesPerHour { get; set; } = McpSettings.DefaultMaxChangesPerHour;
 
         /// <summary>Plain-text token written by earlier versions. Read once, then replaced by <see cref="ProtectedToken"/>.</summary>
         public string Token { get; set; }

@@ -81,7 +81,18 @@ namespace PlayniteMcp.Tests
         public T Add(string itemName) => Add(itemName, (i, n) => string.Equals(i.Name, n, StringComparison.InvariantCultureIgnoreCase));
         public void Add(T item) => items.Add(item);
         public void Add(IEnumerable<T> newItems) => items.AddRange(newItems);
-        public void Update(T item) => Updates.Add((item, Thread.CurrentThread, IsBuffered()));
+        /// <summary>When it returns true for an item, Update throws as if saving it failed.</summary>
+        public Func<T, bool> FailUpdate { get; set; } = _ => false;
+
+        public void Update(T item)
+        {
+            if (FailUpdate(item))
+            {
+                throw new System.IO.IOException("Disk full");
+            }
+
+            Updates.Add((item, Thread.CurrentThread, IsBuffered()));
+        }
         public int Count => items.Count;
         public bool IsReadOnly => false;
         public IEnumerator<T> GetEnumerator() => items.ToList().GetEnumerator();

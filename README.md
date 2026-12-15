@@ -105,7 +105,11 @@ Add an MCP server of type *Streamable HTTP* with the URL `http://127.0.0.1:39821
 
 ### Write (require *Allow modifications*)
 
-Each write tool takes up to 200 game ids and reports which games were updated, unchanged or not found. Changes are logged to Playnite's `extensions.log`.
+Each write tool takes up to 200 game ids and reports which games were updated, unchanged, failed to save or not found. A game that fails to save keeps its previous values.
+
+- **Change limit:** at most 500 game changes per rolling hour by default (*Most game changes per hour* in the settings; 0 means no limit). A call that could go over the limit is refused before anything changes.
+- **Change journal:** every change is appended to `changes.jsonl` in the extension's data folder (`%APPDATA%\Playnite\ExtensionsData\91541e68-421b-45d8-9e16-aa33d1ff269b`), with the tool, game, time and the old and new value, so changes can be undone by hand. Above 5 MB it moves to `changes.1.jsonl`.
+- Turning *Allow modifications* off also stops writes that were already waiting to run.
 
 | Tool | Description |
 |---|---|
