@@ -7,7 +7,7 @@
     <LangVersion>12</LangVersion>
     <RootNamespace>PlayniteMcp</RootNamespace>
     <AssemblyName>PlayniteMcp</AssemblyName>
-    <Version>1.0.0</Version>
+    <Version>1.1.0</Version>
     <GenerateAssemblyInfo>true</GenerateAssemblyInfo>
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
     <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
