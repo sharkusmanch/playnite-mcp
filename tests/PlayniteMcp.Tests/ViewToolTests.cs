@@ -304,4 +304,49 @@ namespace PlayniteMcp.Tests
             Assert.That(playnite.Games.Count, Is.EqualTo(0));
         }
     }
+
+    public class GetSelectedGamesToolTests
+    {
+        private FakePlaynite playnite;
+
+        [SetUp]
+        public void SetUp() => playnite = new FakePlaynite();
+
+        [TearDown]
+        public void TearDown() => playnite.Dispose();
+
+        [Test]
+        public void ListsTheSelectedGames_WithSearchFields()
+        {
+            var a = playnite.Game("Alpha", g => { g.IsInstalled = true; g.Playtime = 7200; });
+            var b = playnite.Game("Beta");
+            playnite.Api.MainView.SelectedGames.Returns(new List<Game> { a, b });
+
+            var result = new GetSelectedGamesTool(playnite.Api).Run();
+            Assert.That((string)result["mode"], Is.EqualTo("desktop"));
+            Assert.That((int)result["count"], Is.EqualTo(2));
+            Assert.That(result["games"][0].Compact(), Is.EqualTo(Json.Parse("{'id':'" + a.Id + "','name':'Alpha','installed':true,'playtime_h':2.0}").Compact()));
+            Assert.That(result["note"], Is.Null);
+        }
+
+        [Test]
+        public void NothingSelected_SaysSo()
+        {
+            playnite.Api.MainView.SelectedGames.Returns((IEnumerable<Game>)null);
+            var result = new GetSelectedGamesTool(playnite.Api).Run();
+            Assert.That((int)result["count"], Is.EqualTo(0));
+            Assert.That((string)result["note"], Is.EqualTo("No game is selected in Playnite."));
+        }
+
+        [Test]
+        public void LongSelections_AreCut()
+        {
+            var games = Enumerable.Range(0, GetSelectedGamesTool.MaxListed + 3).Select(i => playnite.Game("G" + i)).ToList();
+            playnite.Api.MainView.SelectedGames.Returns(games);
+            var result = new GetSelectedGamesTool(playnite.Api).Run();
+            Assert.That(result["games"].Count(), Is.EqualTo(GetSelectedGamesTool.MaxListed));
+            Assert.That((int)result["count"], Is.EqualTo(GetSelectedGamesTool.MaxListed + 3));
+            Assert.That((string)result["note"], Does.StartWith("Only the first 50"));
+        }
+    }
 }

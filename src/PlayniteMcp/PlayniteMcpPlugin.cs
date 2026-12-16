@@ -196,6 +196,7 @@ namespace PlayniteMcp
                 new ListExtensionActionsTool(PlayniteApi),
                 new RunExtensionActionTool(PlayniteApi, gate),
                 new GetRunningGameTool(PlayniteApi, libraryUpdates),
+                new GetSelectedGamesTool(PlayniteApi),
                 new ListEmulatorsTool(PlayniteApi),
                 new FindDuplicatesTool(PlayniteApi),
                 new FindMetadataGapsTool(PlayniteApi),

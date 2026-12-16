@@ -44,6 +44,16 @@ namespace PlayniteMcp.Tests
             GameRequests.Add(args);
             return GameItems(args);
         }
+
+        public List<SearchItem> Search = new List<SearchItem>();
+        public List<TopPanelItem> TopPanel = new List<TopPanelItem>();
+        public List<SidebarItem> Sidebar = new List<SidebarItem>();
+
+        public override IEnumerable<SearchItem> GetSearchGlobalCommands() => Search;
+
+        public override IEnumerable<TopPanelItem> GetTopPanelItems() => TopPanel;
+
+        public override IEnumerable<SidebarItem> GetSidebarItems() => Sidebar;
     }
 
     public class ListExtensionActionsToolTests
@@ -310,7 +320,7 @@ namespace PlayniteMcp.Tests
         private string ActionOf(string label, string ids = null)
         {
             var listed = list.Run(ids == null ? "{}" : $"{{'ids':[{ids}],'main_menu':true}}");
-            return listed["extensions"].SelectMany(e => new[] { e["main_menu"], e["game_menu"] }.Where(g => g != null).SelectMany(g => g))
+            return listed["extensions"].SelectMany(e => ExtensionMenus.Kinds.Select(k => e[k]).Where(g => g != null).SelectMany(g => g))
                 .SelectMany(g => g["items"]).First(i => (string)i["label"] == label)["action"].ToString();
         }
 
@@ -366,6 +376,37 @@ namespace PlayniteMcp.Tests
             Assert.That(result["games"].ToObject<string[]>(), Is.EqualTo(new[] { "A", "B" }));
             Assert.That((string)result["note"], Does.Contain("returned without opening a window or posting a notification"));
             Assert.That(Journal()[0]["ids"].ToObject<string[]>(), Is.EqualTo(new[] { a.Id.ToString(), b.Id.ToString() }));
+        }
+
+        [Test]
+        public void SearchTopPanelAndSidebarButtons_AreListedAndRun_ButNotViewsOrContextSwitches()
+        {
+            var ran = new List<string>();
+            var plugin = Plugin();
+            plugin.Search.Add(new SearchItem("Refresh achievements", new SearchItemAction("Run", () => ran.Add("search"))));
+            plugin.Search.Add(new SearchItem("Find a save", new ContextSwitchSearchItemAction("Open", null)));
+            plugin.TopPanel.Add(new TopPanelItem { Title = "Sync now", Activated = () => ran.Add("top"), Visible = true });
+            plugin.TopPanel.Add(new TopPanelItem { Title = "Hidden", Activated = () => ran.Add("hidden"), Visible = false });
+            plugin.Sidebar.Add(new SidebarItem { Title = "Backup", Type = SiderbarItemType.Button, Activated = () => ran.Add("sidebar"), Visible = true });
+            plugin.Sidebar.Add(new SidebarItem { Title = "Statistics", Type = SiderbarItemType.View, Visible = true });
+
+            var listed = list.Run();
+            var row = listed["extensions"][0];
+            Assert.That(row["global_search"][0]["items"].Select(i => (string)i["label"]), Is.EqualTo(new[] { "Refresh achievements" }));
+            Assert.That(row["top_panel"][0]["items"].Select(i => (string)i["label"]), Is.EqualTo(new[] { "Sync now" }));
+            Assert.That(row["sidebar"][0]["items"].Select(i => (string)i["label"]), Is.EqualTo(new[] { "Backup" }));
+            Assert.That(row["global_search"][0]["menu"], Is.Null);
+            Assert.That(list.Run("{'ids':['" + playnite.Game("G").Id + "']}")["extensions"], Is.Empty, "app-wide items only with main_menu");
+
+            foreach (var label in new[] { "Refresh achievements", "Sync now", "Backup" })
+            {
+                var result = tool.Run($"{{'action':'{ActionOf(label)}','wait_seconds':1}}");
+                Assert.That((bool)result["returned"], Is.True);
+            }
+
+            Assert.That(ran, Is.EqualTo(new[] { "search", "top", "sidebar" }));
+            var journal = Journal();
+            Assert.That(journal.Where(j => j["label"] != null).Select(j => (string)j["menu"]), Is.EqualTo(new[] { "global search", "top panel", "sidebar" }));
         }
 
         [Test]

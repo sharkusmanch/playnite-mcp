@@ -180,6 +180,53 @@ namespace PlayniteMcp.Tools
         }
     }
 
+    /// <summary>The games selected in Playnite's library view right now, so "the game I have selected" can be acted on.</summary>
+    public class GetSelectedGamesTool : IMcpTool
+    {
+        public const int MaxListed = 50;
+
+        private readonly IPlayniteAPI api;
+
+        public GetSelectedGamesTool(IPlayniteAPI api)
+        {
+            this.api = api;
+        }
+
+        public string Name => "get_selected_games";
+
+        public string Description =>
+            "The games selected in Playnite on the PC right now (in fullscreen mode, the focused game), with the same fields as " +
+            $"search_games, up to {MaxListed}. Use it when the user says \"this game\" or \"the selected games\" while at Playnite.";
+
+        public JObject InputSchema => new JObject { ["type"] = "object", ["properties"] = new JObject() };
+
+        public object Execute(JObject arguments)
+        {
+            return PresetFormat.OnUiThread(api, () =>
+            {
+                var selected = (api.MainView.SelectedGames ?? Enumerable.Empty<Game>()).Where(g => g != null).ToList();
+                var index = new LibraryIndex(api.Database);
+                var result = new JObject
+                {
+                    ["mode"] = View.IsFullscreen(api) ? "fullscreen" : "desktop",
+                    ["count"] = selected.Count,
+                    ["games"] = new JArray(selected.Take(MaxListed).Select(g => index.Row(g, null)))
+                };
+
+                if (selected.Count == 0)
+                {
+                    result["note"] = "No game is selected in Playnite.";
+                }
+                else if (selected.Count > MaxListed)
+                {
+                    result["note"] = $"Only the first {MaxListed} of {selected.Count} selected games are listed.";
+                }
+
+                return result;
+            });
+        }
+    }
+
     /// <summary>
     /// Selects games in Playnite's library view. Playnite selects only games the current filter shows: it picks entries
     /// from all games, but the list only displays the filtered ones, so games hidden by the filter are reported instead.

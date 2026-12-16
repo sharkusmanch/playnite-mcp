@@ -264,8 +264,8 @@ namespace PlayniteMcp.Tools
                 if (found == null)
                 {
                     var where = games.Count == 0
-                        ? "in the main menu. Game menu items need the 'ids' they were listed with"
-                        : "in the main menu or in the game menu for these games";
+                        ? "among the app-wide items (main menu, global search, top panel, sidebar). Game menu items need the 'ids' they were listed with"
+                        : "among the app-wide items or in the game menu for these games";
                     throw new McpToolException($"No item has action '{actionId}' {where}. Items change with the games and each extension's state: " +
                         $"list them again with list_extension_actions. {Nothing}");
                 }
@@ -280,7 +280,7 @@ namespace PlayniteMcp.Tools
             });
 
             var entry = run.Entry;
-            var result = new JObject { ["extension"] = run.ExtensionName };
+            var result = new JObject { ["extension"] = run.ExtensionName, ["kind"] = entry.Kind };
             LibraryIndex.AddIfSet(result, "menu", entry.Menu);
             result["label"] = entry.Label;
             if (entry.Kind == ExtensionMenus.GameMenu)
@@ -300,7 +300,7 @@ namespace PlayniteMcp.Tools
                     ["tool"] = Name,
                     ["call"] = call,
                     ["extension"] = run.ExtensionName,
-                    ["menu"] = entry.Kind == ExtensionMenus.MainMenu ? "main menu | " + entry.Menu : "game menu | " + entry.Menu,
+                    ["menu"] = entry.Kind.Replace('_', ' ') + (string.IsNullOrEmpty(entry.Menu) ? "" : " | " + entry.Menu),
                     ["label"] = entry.Label,
                     ["ids"] = new JArray(entry.Kind == ExtensionMenus.GameMenu ? games.Select(g => g.Id.ToString()) : Enumerable.Empty<string>())
                 }
@@ -312,14 +312,7 @@ namespace PlayniteMcp.Tools
             {
                 try
                 {
-                    if (entry.MainItem != null)
-                    {
-                        entry.MainItem.Action(new MainMenuItemActionArgs { SourceItem = entry.MainItem });
-                    }
-                    else
-                    {
-                        entry.GameItem.Action(new GameMenuItemActionArgs { Games = games, SourceItem = entry.GameItem });
-                    }
+                    entry.Invoke(games);
                 }
                 catch (Exception e)
                 {
