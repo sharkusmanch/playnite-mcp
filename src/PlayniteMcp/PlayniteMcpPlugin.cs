@@ -190,6 +190,7 @@ namespace PlayniteMcp
                 new GetRecentlyPlayedTool(search),
                 new GetMostPlayedTool(search),
                 new GetPlayniteInfoTool(PlayniteApi),
+                new ListExtensionActionsTool(PlayniteApi),
                 new GetRunningGameTool(PlayniteApi, libraryUpdates),
                 new ListEmulatorsTool(PlayniteApi),
                 new FindDuplicatesTool(PlayniteApi),

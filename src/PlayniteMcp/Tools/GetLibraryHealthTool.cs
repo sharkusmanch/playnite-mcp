@@ -214,7 +214,7 @@ namespace PlayniteMcp.Tools
                 .ToList();
         }
 
-        private static AddonManifestInfo ParseManifest(string file)
+        internal static AddonManifestInfo ParseManifest(string file)
         {
             var info = new AddonManifestInfo();
             foreach (var raw in File.ReadAllLines(file))
