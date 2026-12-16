@@ -80,3 +80,16 @@ Require *Allow modifications*, *Allow game control* and the full-access token. E
 - **Other launchers** go through Playnite's own actions. If a dialog waits for the user, the call returns `waiting_for_confirmation` with `needs_confirmation: true` and leaves the call's remaining games alone; further calls for that game are refused until the request finishes.
 
 See [How Steam installs work](../explanation/steam-installs.md).
+
+## Extension action tool
+
+Requires *Allow modifications*, *Allow extension actions* and the full-access token. Each run counts as one change against the hourly limit.
+
+| Tool | Description |
+|---|---|
+| `run_extension_action` | Runs one item from `list_extension_actions` (its `action` id, plus the same `ids` for a game menu item), on Playnite's UI thread with the arguments Playnite passes on a click. The menus are asked again first; an id that no longer matches an item is refused. Then it watches the item for `wait_seconds` (default 10, max 120) and returns: `windows` it opened (title, texts and buttons), `notifications` it posted, whether the item's call `returned`, and an `error` it threw. It returns early once the item has returned, posted a notification and gone quiet. |
+
+- **Dialogs:** windows the item opens are closed unanswered, which cancels a confirmation; the result shows what they asked. `dialogs: "leave"` leaves them for someone at the PC instead.
+- **Progress windows** (Playnite's own, from `ActivateGlobalProgress`) are never closed: closing one does not stop the work. The call waits for them; one still open at the end is reported as still working.
+- **What it can't see:** work an item continues in the background after returning, and results it doesn't report in a window or notification. The journal records each run (`extension`, `menu`, `label`, `ids`) and its `outcome`, but cannot undo it.
+- One item runs at a time. Script extensions are not included.

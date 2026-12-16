@@ -21,6 +21,7 @@ namespace PlayniteMcp
         private string readOnlyToken;
         private bool allowModifications;
         private bool allowGameControl;
+        private bool allowExtensionActions;
         private string defaultSteamLibrary;
         private int maxChangesPerHour;
 
@@ -98,6 +99,12 @@ namespace PlayniteMcp
         {
             get => allowGameControl;
             set => SetValue(ref allowGameControl, value);
+        }
+
+        public bool AllowExtensionActions
+        {
+            get => allowExtensionActions;
+            set => SetValue(ref allowExtensionActions, value);
         }
 
         public string DefaultSteamLibrary
@@ -178,6 +185,7 @@ namespace PlayniteMcp
             settings.ReadOnlyToken = ReadOnlyToken;
             settings.AllowModifications = AllowModifications;
             settings.AllowGameControl = AllowGameControl;
+            settings.AllowExtensionActions = AllowExtensionActions;
             settings.DefaultSteamLibrary = string.IsNullOrWhiteSpace(DefaultSteamLibrary) ? null : DefaultSteamLibrary.Trim();
             settings.MaxChangesPerHour = MaxChangesPerHour;
             plugin.ApplySettings(settings);
@@ -233,6 +241,7 @@ namespace PlayniteMcp
             ReadOnlyToken = settings.ReadOnlyToken;
             AllowModifications = settings.AllowModifications;
             AllowGameControl = settings.AllowGameControl;
+            AllowExtensionActions = settings.AllowExtensionActions;
             DefaultSteamLibrary = settings.DefaultSteamLibrary;
             MaxChangesPerHour = settings.MaxChangesPerHour;
         }

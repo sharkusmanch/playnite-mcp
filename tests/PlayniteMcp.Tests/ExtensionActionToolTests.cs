@@ -206,4 +206,323 @@ namespace PlayniteMcp.Tests
             Assert.That(ExtensionMenus.MainMenuPath("|A||B |"), Is.EqualTo("A | B"));
         }
     }
+
+    /// <summary>Windows an item opens; touched only on the UI thread, like Playnite's.</summary>
+    public class FakeWindows : IPlayniteWindows
+    {
+        public class Window
+        {
+            public string Title;
+            public string[] Texts = new string[0];
+            public string[] Buttons = new string[0];
+            public bool Ready = true;
+            public bool Progress;
+            public Action OnClose;
+        }
+
+        public List<Window> Windows = new List<Window>();
+
+        public IList<object> Open() => Windows.Cast<object>().ToList();
+
+        public bool IsReady(object window) => ((Window)window).Ready;
+
+        public bool IsProgress(object window) => ((Window)window).Progress;
+
+        public JObject Describe(object window)
+        {
+            var w = (Window)window;
+            var result = new JObject { ["title"] = w.Title };
+            if (w.Texts.Length > 0)
+            {
+                result["text"] = new JArray(w.Texts);
+            }
+
+            if (w.Buttons.Length > 0)
+            {
+                result["buttons"] = new JArray(w.Buttons);
+            }
+
+            return result;
+        }
+
+        public void Close(object window)
+        {
+            var w = (Window)window;
+            Windows.Remove(w);
+            w.OnClose?.Invoke();
+        }
+
+        /// <summary>Shows a window and waits until it is closed, the way ShowDialog runs a nested message loop.</summary>
+        public void ShowDialog(Window window)
+        {
+            var frame = new System.Windows.Threading.DispatcherFrame();
+            window.OnClose = () => frame.Continue = false;
+            Windows.Add(window);
+            System.Windows.Threading.Dispatcher.PushFrame(frame);
+        }
+    }
+
+    public class RunExtensionActionToolTests
+    {
+        private FakePlaynite playnite;
+        private List<Plugin> plugins;
+        private FakeWindows windows;
+        private TempDir dir;
+        private WriteGate gate;
+        private RunExtensionActionTool tool;
+        private ListExtensionActionsTool list;
+
+        [SetUp]
+        public void SetUp()
+        {
+            playnite = new FakePlaynite();
+            plugins = new List<Plugin>();
+            playnite.Api.Addons.Plugins.Returns(_ => plugins);
+            windows = new FakeWindows();
+            dir = new TempDir();
+            gate = new WriteGate(new ChangeBudget(0), System.IO.Path.Combine(dir.Path, "changes.jsonl"));
+            tool = new RunExtensionActionTool(playnite.Api, gate, windows, TimeSpan.FromMilliseconds(20), TimeSpan.FromMilliseconds(150));
+            list = new ListExtensionActionsTool(playnite.Api);
+        }
+
+        [TearDown]
+        public void TearDown()
+        {
+            // Release any dialog a test left open, so its nested loop ends.
+            UiThread.Dispatcher.Invoke(() =>
+            {
+                foreach (var w in windows.Windows.ToList())
+                {
+                    windows.Close(w);
+                }
+            });
+            playnite.Dispose();
+            dir.Dispose();
+        }
+
+        private MenuPlugin Plugin()
+        {
+            var plugin = new MenuPlugin(playnite.Api);
+            plugins.Add(plugin);
+            return plugin;
+        }
+
+        private string ActionOf(string label, string ids = null)
+        {
+            var listed = list.Run(ids == null ? "{}" : $"{{'ids':[{ids}],'main_menu':true}}");
+            return listed["extensions"].SelectMany(e => new[] { e["main_menu"], e["game_menu"] }.Where(g => g != null).SelectMany(g => g))
+                .SelectMany(g => g["items"]).First(i => (string)i["label"] == label)["action"].ToString();
+        }
+
+        private void Notify(string text) =>
+            playnite.Messages.Add(new NotificationMessage(Guid.NewGuid().ToString(), text, NotificationType.Info));
+
+        private List<JObject> Journal() =>
+            System.IO.File.ReadAllLines(System.IO.Path.Combine(dir.Path, "changes.jsonl")).Select(JObject.Parse).ToList();
+
+        [Test]
+        public void MainMenuItem_Runs_AndReturnsTheNotificationsItPosts_WithoutWaitingTheFullTime()
+        {
+            var ran = 0;
+            Notify("old notification");
+            var plugin = Plugin();
+            plugin.Main.Add(new MainMenuItem { Description = "Back up all", MenuSection = "@Saves", Action = _ => { ran++; Notify("Backed up 3 games"); } });
+
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            var result = tool.Run($"{{'action':'{ActionOf("Back up all")}','wait_seconds':30}}");
+            Assert.That(ran, Is.EqualTo(1));
+            Assert.That(watch.Elapsed, Is.LessThan(TimeSpan.FromSeconds(10)), "returns once it reported and went quiet");
+            Assert.That((string)result["menu"], Is.EqualTo("Extensions | Saves"));
+            Assert.That((string)result["label"], Is.EqualTo("Back up all"));
+            Assert.That((bool)result["returned"], Is.True);
+            Assert.That(result["notifications"].Select(n => (string)n["text"]), Is.EqualTo(new[] { "Backed up 3 games" }));
+            Assert.That((string)result["notifications"][0]["type"], Is.EqualTo("info"));
+            Assert.That(result["note"], Is.Null);
+
+            var journal = Journal();
+            Assert.That(journal.Select(j => (string)j["call"]).Distinct().Single(), Is.EqualTo((string)result["call"]));
+            Assert.That((string)journal[0]["label"], Is.EqualTo("Back up all"));
+            Assert.That((string)journal[0]["menu"], Is.EqualTo("main menu | Extensions | Saves"));
+            Assert.That((string)journal[1]["outcome"]["notifications"][0]["text"], Is.EqualTo("Backed up 3 games"));
+        }
+
+        [Test]
+        public void GameMenuItem_GetsTheGames_AndNeedsTheSameIds()
+        {
+            var a = playnite.Game("A");
+            var b = playnite.Game("B");
+            List<string> got = null;
+            var plugin = Plugin();
+            plugin.GameItems = args => new[] { new GameMenuItem { Description = "Back up selected", Action = x => got = x.Games.Select(g => g.Name).ToList() } };
+
+            var ids = $"'{a.Id}','{b.Id}'";
+            var action = ActionOf("Back up selected", ids);
+            Assert.That(() => tool.Run($"{{'action':'{action}'}}"), Throws.TypeOf<McpToolException>()
+                .With.Message.Contains("Game menu items need the 'ids' they were listed with").And.Message.Contains("Nothing was run."));
+            Assert.That(got, Is.Null);
+
+            var result = tool.Run($"{{'action':'{action}','ids':[{ids}],'wait_seconds':1}}");
+            Assert.That(got, Is.EqualTo(new[] { "A", "B" }));
+            Assert.That(result["games"].ToObject<string[]>(), Is.EqualTo(new[] { "A", "B" }));
+            Assert.That((string)result["note"], Does.Contain("returned without opening a window or posting a notification"));
+            Assert.That(Journal()[0]["ids"].ToObject<string[]>(), Is.EqualTo(new[] { a.Id.ToString(), b.Id.ToString() }));
+        }
+
+        [Test]
+        public void ADialog_IsDescribed_AndClosedUnanswered()
+        {
+            string answer = null;
+            var plugin = Plugin();
+            plugin.Main.Add(new MainMenuItem
+            {
+                Description = "Restore all",
+                Action = _ =>
+                {
+                    var dialog = new FakeWindows.Window { Title = "Ludusavi", Texts = new[] { "Restore 3 games?" }, Buttons = new[] { "Yes", "No" } };
+                    windows.ShowDialog(dialog);
+                    answer = "closed";
+                }
+            });
+
+            var result = tool.Run($"{{'action':'{ActionOf("Restore all")}','wait_seconds':2}}");
+            Assert.That(answer, Is.EqualTo("closed"), "closing ended the nested loop, so the item went on");
+            Assert.That((bool)result["returned"], Is.True);
+            Assert.That(result["windows"][0].Compact(), Is.EqualTo(Json.Parse("{'title':'Ludusavi','text':['Restore 3 games?'],'buttons':['Yes','No'],'closed':true}").Compact()));
+            Assert.That((string)result["note"], Does.Contain("closed unanswered"));
+            Assert.That(windows.Windows, Is.Empty);
+        }
+
+        /// <summary>Like ActivateGlobalProgress: a progress window with a nested loop that ends when the work does.</summary>
+        private void ShowProgress(TimeSpan work, string title = "Reading your owned Xbox games...")
+        {
+            var window = new FakeWindows.Window { Title = title, Progress = true };
+            var timer = new System.Windows.Threading.DispatcherTimer { Interval = work };
+            timer.Tick += (s, e) => { timer.Stop(); windows.Close(window); };
+            timer.Start();
+            windows.ShowDialog(window);
+        }
+
+        [Test]
+        public void AProgressWindow_IsNeverClosed_AndWaitedFor()
+        {
+            var after = false;
+            var plugin = Plugin();
+            plugin.Main.Add(new MainMenuItem
+            {
+                Description = "Preview",
+                Action = _ =>
+                {
+                    ShowProgress(TimeSpan.FromMilliseconds(400));
+                    after = true;
+                    Notify("Found 12 games");
+                }
+            });
+
+            var result = tool.Run($"{{'action':'{ActionOf("Preview")}','wait_seconds':5}}");
+            Assert.That(after, Is.True);
+            Assert.That(result["windows"][0].Compact(), Is.EqualTo(Json.Parse("{'title':'Reading your owned Xbox games...','progress':true,'finished':true}").Compact()));
+            Assert.That((string)result["notifications"][0]["text"], Is.EqualTo("Found 12 games"));
+            Assert.That(result["note"], Is.Null);
+        }
+
+        [Test]
+        public void AProgressWindow_ThatOutlastsTheWait_IsReportedAsStillWorking()
+        {
+            var plugin = Plugin();
+            plugin.Main.Add(new MainMenuItem { Description = "Slow", Action = _ => ShowProgress(TimeSpan.FromSeconds(3), "Refreshing") });
+
+            var result = tool.Run($"{{'action':'{ActionOf("Slow")}','wait_seconds':1}}");
+            Assert.That((bool)result["returned"], Is.False);
+            Assert.That(result["windows"][0]["closed"], Is.Null);
+            Assert.That((string)result["note"], Does.StartWith("The item is still working: its progress window is open after 1 s."));
+            Assert.That(UiThread.Dispatcher.Invoke(() => windows.Windows.Count), Is.EqualTo(1), "left open");
+        }
+
+        [Test]
+        public void AWindow_IsReadOnlyOnceLoaded()
+        {
+            FakeWindows.Window window = null;
+            var plugin = Plugin();
+            plugin.Main.Add(new MainMenuItem
+            {
+                Description = "Open",
+                Action = _ =>
+                {
+                    window = new FakeWindows.Window { Title = "Loading", Ready = false };
+                    windows.Windows.Add(window);
+                    // Loads a little later, with its title bound by then.
+                    var timer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) };
+                    timer.Tick += (s, e) => { timer.Stop(); window.Title = "Host status"; window.Ready = true; };
+                    timer.Start();
+                }
+            });
+
+            var result = tool.Run($"{{'action':'{ActionOf("Open")}','wait_seconds':2}}");
+            Assert.That((string)result["windows"][0]["title"], Is.EqualTo("Host status"));
+            Assert.That((bool)result["windows"][0]["closed"], Is.True);
+        }
+
+        [Test]
+        public void Leave_KeepsTheDialogOpenForTheUser()
+        {
+            var plugin = Plugin();
+            plugin.Main.Add(new MainMenuItem
+            {
+                Description = "Ask",
+                Action = _ => windows.ShowDialog(new FakeWindows.Window { Title = "Question", Buttons = new[] { "OK" } })
+            });
+
+            var result = tool.Run($"{{'action':'{ActionOf("Ask")}','dialogs':'leave','wait_seconds':1}}");
+            Assert.That((bool)result["returned"], Is.False, "still waiting in the dialog");
+            Assert.That(result["windows"][0]["closed"], Is.Null);
+            Assert.That((string)result["note"], Does.Contain("1 window(s) the item opened are still open on the PC"));
+            Assert.That(UiThread.Dispatcher.Invoke(() => windows.Windows.Count), Is.EqualTo(1));
+        }
+
+        [Test]
+        public void ExistingWindows_AreLeftAlone()
+        {
+            var mine = new FakeWindows.Window { Title = "Playnite" };
+            windows.Windows.Add(mine);
+            var plugin = Plugin();
+            plugin.Main.Add(new MainMenuItem { Description = "Quiet", Action = _ => { } });
+
+            var result = tool.Run($"{{'action':'{ActionOf("Quiet")}','wait_seconds':1}}");
+            Assert.That(result["windows"], Is.Null);
+            Assert.That(windows.Windows, Is.EqualTo(new[] { mine }));
+        }
+
+        [Test]
+        public void AnItemThatThrows_IsReported()
+        {
+            var plugin = Plugin();
+            plugin.Main.Add(new MainMenuItem { Description = "Broken", Action = _ => throw new InvalidOperationException("no backup folder") });
+
+            var result = tool.Run($"{{'action':'{ActionOf("Broken")}','wait_seconds':1}}");
+            Assert.That((string)result["error"], Is.EqualTo("InvalidOperationException: no backup folder"));
+            Assert.That((bool)result["returned"], Is.True);
+            Assert.That((string)Journal()[1]["outcome"]["error"], Is.EqualTo("InvalidOperationException: no backup folder"));
+        }
+
+        [Test]
+        public void UnknownAction_AClosedGate_AndAnEmptyBudget_RunNothing()
+        {
+            var ran = 0;
+            var plugin = Plugin();
+            plugin.Main.Add(new MainMenuItem { Description = "Item", Action = _ => ran++ });
+            var action = ActionOf("Item");
+
+            Assert.That(() => tool.Run("{'action':'0000000000'}"), Throws.TypeOf<McpToolException>().With.Message.Contains("list them again with list_extension_actions"));
+            Assert.That(() => tool.Run("{}"), Throws.TypeOf<McpToolException>().With.Message.EqualTo("'action' is required."));
+
+            var budget = new ChangeBudget(1);
+            budget.Record(1);
+            var spent = new RunExtensionActionTool(playnite.Api, new WriteGate(budget, null), windows);
+            Assert.That(() => spent.Run($"{{'action':'{action}'}}"), Throws.TypeOf<McpToolException>().With.Message.Contains("No more changes are allowed"));
+
+            gate.Close();
+            Assert.That(() => tool.Run($"{{'action':'{action}'}}"), Throws.TypeOf<McpToolException>());
+            Assert.That(ran, Is.EqualTo(0));
+        }
+    }
 }
