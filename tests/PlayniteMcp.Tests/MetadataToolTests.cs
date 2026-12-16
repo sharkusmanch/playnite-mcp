@@ -67,7 +67,21 @@ namespace PlayniteMcp.Tests
             Assert.That(game.LastActivity, Is.Null);
         }
 
-        [TestCase("'playtime_seconds':-1", "'playtime_seconds' must be a whole number of at least 0.")]
+        [Test]
+        public void LastPlayed_WithFractionsOfASecond_RoundTrips()
+        {
+            var when = new DateTime(2026, 12, 1, 21, 14, 7, DateTimeKind.Local).AddTicks(6382114);
+            var game = playnite.Game("G", g => g.LastActivity = when);
+            var shown = UpdateGameMetadataTool.FormatDateTime(when);
+            Assert.That(shown, Is.EqualTo("2026-12-01T21:14:07.6382114"));
+
+            var tool = new UpdateGameMetadataTool(playnite.Api);
+            Assert.That(tool.Run($"{{'ids':['{game.Id}'],'last_played':'{shown}'}}")["unchanged"].Count(), Is.EqualTo(1), "writing back what get_game shows changes nothing");
+            tool.Run($"{{'ids':['{game.Id}'],'last_played':'2026-12-01T21:14:07'}}");
+            Assert.That(UpdateGameMetadataTool.FormatDateTime(game.LastActivity), Is.EqualTo("2026-12-01T21:14:07"));
+        }
+
+        [TestCase("'playtime_seconds':-1","'playtime_seconds' must be a whole number of at least 0.")]
         [TestCase("'playtime_seconds':1.5", "'playtime_seconds' must be a whole number of at least 0.")]
         [TestCase("'play_count':'3'", "'play_count' must be a whole number of at least 0.")]
         [TestCase("'last_played':'yesterday'", "'last_played' must be a past date as YYYY-MM-DD or YYYY-MM-DDTHH:MM[:SS], or null.")]

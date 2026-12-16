@@ -87,16 +87,42 @@ namespace PlayniteMcp.Tools
         }
 
         /// <summary>
-        /// The value with this name: an exact match first (so a stray-space duplicate can be named), then ignoring
-        /// surrounding spaces, then case too.
+        /// The value with this id or name: an exact name first, then ignoring surrounding spaces, then case too. When
+        /// several values match at the first step that matches any (such as "RPG" and "Rpg" for "rpg", or "Action" and
+        /// "Action " given that arguments are trimmed), it refuses and lists their ids, which then name them exactly.
         /// </summary>
         public DatabaseObject Named(IGameDatabaseAPI db, string name)
         {
             var items = Items(db);
+            if (Guid.TryParse(name, out var id) && items.FirstOrDefault(i => i.Id == id) is DatabaseObject byId)
+            {
+                return byId;
+            }
+
             var trimmed = name.Trim();
-            return items.FirstOrDefault(i => string.Equals(i.Name, name, StringComparison.Ordinal))
-                ?? items.FirstOrDefault(i => string.Equals(i.Name?.Trim(), trimmed, StringComparison.Ordinal))
-                ?? items.FirstOrDefault(i => string.Equals(i.Name?.Trim(), trimmed, StringComparison.OrdinalIgnoreCase));
+            var steps = new Func<DatabaseObject, bool>[]
+            {
+                i => string.Equals(i.Name, name, StringComparison.Ordinal),
+                i => string.Equals(i.Name?.Trim(), trimmed, StringComparison.Ordinal),
+                i => string.Equals(i.Name?.Trim(), trimmed, StringComparison.OrdinalIgnoreCase)
+            };
+
+            foreach (var step in steps)
+            {
+                var found = items.Where(step).ToList();
+                if (found.Count == 1)
+                {
+                    return found[0];
+                }
+
+                if (found.Count > 1)
+                {
+                    throw new McpToolException($"Several {Key} match '{name}': " +
+                        string.Join(", ", found.Select(i => $"'{i.Name}' (id {i.Id})")) + ". Give the id instead. " + ValueTool.Nothing);
+                }
+            }
+
+            return null;
         }
 
         public bool Uses(Game game, Guid id) => Fields.Any(f => f.Get(game).Contains(id));
@@ -108,7 +134,7 @@ namespace PlayniteMcp.Tools
         public const int MaxNameLength = 100;
         public const string Nothing = "Nothing was changed.";
 
-        private static readonly ILogger logger = LogManager.GetLogger();
+        protected static readonly ILogger logger = LogManager.GetLogger();
 
         protected readonly IPlayniteAPI Api;
         protected readonly WriteGate Gate;
@@ -374,7 +400,7 @@ namespace PlayniteMcp.Tools
                 return new JObject { ["unchanged"] = true, ["name"] = newName };
             }
 
-            var clash = call.Kind.Items(call.Db).FirstOrDefault(i => i.Id != item.Id && string.Equals(i.Name, newName, StringComparison.OrdinalIgnoreCase));
+            var clash = call.Kind.Items(call.Db).FirstOrDefault(i => i.Id != item.Id && string.Equals(i.Name?.Trim(), newName, StringComparison.OrdinalIgnoreCase));
             if (clash != null)
             {
                 throw new McpToolException($"Another {call.Kind.Singular} is already named '{clash.Name}'. To combine them, use merge_values. {Nothing}");
@@ -385,7 +411,17 @@ namespace PlayniteMcp.Tools
             return Commit(call, () =>
             {
                 item.Name = newName;
-                call.Kind.Update(call.Db, item);
+                try
+                {
+                    call.Kind.Update(call.Db, item);
+                }
+                catch (Exception)
+                {
+                    // The live object is Playnite's: put it back so it shows what the database still has.
+                    item.Name = oldName;
+                    throw;
+                }
+
                 call.Changes++;
                 call.Journal.Add(Entry(call, new JObject
                 {
@@ -470,7 +506,18 @@ namespace PlayniteMcp.Tools
                         continue;
                     }
 
-                    call.Kind.Remove(call.Db, item.Id);
+                    try
+                    {
+                        call.Kind.Remove(call.Db, item.Id);
+                    }
+                    catch (Exception e)
+                    {
+                        logger.Error(e, $"MCP {Name} could not delete {call.Kind.Singular} {item.Id}.");
+                        kept.Add(item.Name);
+                        call.Failed.Add(new JObject { ["value"] = item.Name, ["id"] = item.Id.ToString(), ["error"] = e.Message });
+                        continue;
+                    }
+
                     call.Changes++;
                     deleted.Add(item.Name);
                     call.Journal.Add(Entry(call, new JObject { ["deleted_" + Key(call)] = new JObject { ["id"] = item.Id.ToString(), ["name"] = item.Name } }));
@@ -486,7 +533,7 @@ namespace PlayniteMcp.Tools
                 if (kept.Count > 0)
                 {
                     result["kept"] = kept;
-                    result["note"] = "Some games could not be saved (see 'failed'), so the values they still use were kept.";
+                    result["note"] = "Some values were kept: games that still use them could not be saved, or the value itself could not be deleted (see 'failed').";
                 }
 
                 if (presets.Count > 0)
@@ -586,7 +633,18 @@ namespace PlayniteMcp.Tools
                         continue;
                     }
 
-                    call.Kind.Remove(call.Db, item.Id);
+                    try
+                    {
+                        call.Kind.Remove(call.Db, item.Id);
+                    }
+                    catch (Exception e)
+                    {
+                        logger.Error(e, $"MCP {Name} could not delete {call.Kind.Singular} {item.Id}.");
+                        kept.Add(item.Name);
+                        call.Failed.Add(new JObject { ["value"] = item.Name, ["id"] = item.Id.ToString(), ["error"] = e.Message });
+                        continue;
+                    }
+
                     call.Changes++;
                     deleted.Add(item.Name);
                     call.Journal.Add(Entry(call, new JObject { ["deleted_" + key] = new JObject { ["id"] = item.Id.ToString(), ["name"] = item.Name } }));
@@ -602,7 +660,7 @@ namespace PlayniteMcp.Tools
                 if (kept.Count > 0)
                 {
                     result["kept"] = kept;
-                    result["note"] = "Some games could not be saved (see 'failed'), so the values they still use were kept.";
+                    result["note"] = "Some values were kept: games that still use them could not be saved, or the value itself could not be deleted (see 'failed').";
                 }
 
                 if (presets.Count > 0)

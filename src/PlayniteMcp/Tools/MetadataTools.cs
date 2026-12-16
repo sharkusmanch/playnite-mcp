@@ -423,7 +423,7 @@ namespace PlayniteMcp.Tools
             return (bool)args[key];
         }
 
-        private static readonly string[] dateTimeFormats = { "yyyy-MM-dd", "yyyy-MM-ddTHH:mm", "yyyy-MM-ddTHH:mm:ss" };
+        private static readonly string[] dateTimeFormats = { "yyyy-MM-dd", "yyyy-MM-ddTHH:mm", "yyyy-MM-ddTHH:mm:ss", "yyyy-MM-ddTHH:mm:ss.FFFFFFF" };
 
         /// <summary>A local date and time as Playnite stores LastActivity and Added; null clears.</summary>
         private static DateTime? ParseDateTime(JObject args, string key)
@@ -435,7 +435,7 @@ namespace PlayniteMcp.Tools
             }
 
             // Newtonsoft turns ISO-looking strings into dates when parsing; take them back as written.
-            var text = token.Type == JTokenType.Date ? ((DateTime)token).ToString("yyyy-MM-ddTHH:mm:ss", CultureInfo.InvariantCulture)
+            var text = token.Type == JTokenType.Date ? ((DateTime)token).ToString("yyyy-MM-ddTHH:mm:ss.FFFFFFF", CultureInfo.InvariantCulture).TrimEnd('.')
                 : token.Type == JTokenType.String ? ((string)token).Trim() : null;
             if (text == null || !DateTime.TryParseExact(text, dateTimeFormats, CultureInfo.InvariantCulture, DateTimeStyles.AssumeLocal, out var value)
                 || value.Year < 1970 || value > DateTime.Now.AddDays(1))
@@ -447,7 +447,7 @@ namespace PlayniteMcp.Tools
         }
 
         public static string FormatDateTime(DateTime? value) =>
-            value?.ToString(value.Value.TimeOfDay == TimeSpan.Zero ? "yyyy-MM-dd" : "yyyy-MM-ddTHH:mm:ss", CultureInfo.InvariantCulture);
+            value?.ToString(value.Value.TimeOfDay == TimeSpan.Zero ? "yyyy-MM-dd" : value.Value.Ticks % TimeSpan.TicksPerSecond == 0 ? "yyyy-MM-ddTHH:mm:ss" : "yyyy-MM-ddTHH:mm:ss.FFFFFFF", CultureInfo.InvariantCulture);
 
         private static Func<Game, bool> Set<T>(Func<Game, T> get, Action<Game, T> set, T value)
         {

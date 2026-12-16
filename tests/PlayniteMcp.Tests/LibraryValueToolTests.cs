@@ -255,6 +255,50 @@ namespace PlayniteMcp.Tests
         }
 
         [Test]
+        public void AmbiguousNames_AreRefused_AndIdsNameThemExactly()
+        {
+            var ids = FakePlaynite.Ids(playnite.Genres, "RPG", "Rpg", "Action", "Action ");
+            var tool = new DeleteValuesTool(playnite.Api, gate);
+
+            Assert.That(Message(tool, new JObject { ["field"] = "genres", ["names"] = new JArray("rpg") }),
+                Does.StartWith("Several genres match 'rpg'").And.Contains(ids[0].ToString()).And.Contains(ids[1].ToString()));
+            Assert.That(Message(tool, new JObject { ["field"] = "genres", ["names"] = new JArray("action") }),
+                Does.StartWith("Several genres match 'action'"));
+            Assert.That(playnite.Genres.Count, Is.EqualTo(4));
+
+            // Arguments are trimmed, so "Action " is named by its id; "Action" itself is an exact match.
+            Merge(new JObject { ["field"] = "genres", ["names"] = new JArray(ids[3].ToString()), ["into"] = "Action" });
+            Assert.That(playnite.Genres.Select(g => g.Name), Is.EquivalentTo(new[] { "RPG", "Rpg", "Action" }));
+            Delete(new JObject { ["field"] = "genres", ["names"] = new JArray("Rpg") });
+            Assert.That(playnite.Genres.Select(g => g.Name), Is.EquivalentTo(new[] { "RPG", "Action" }));
+        }
+
+        [Test]
+        public void AFailedRename_LeavesTheOldName()
+        {
+            FakePlaynite.Ids(playnite.Tags, "Old");
+            playnite.Tags.FailUpdate = _ => true;
+            Assert.Throws<System.IO.IOException>(() => Rename(new JObject { ["field"] = "tags", ["name"] = "Old", ["new_name"] = "New" }));
+            Assert.That(playnite.Tags.Single().Name, Is.EqualTo("Old"));
+            Assert.That(Journal(), Is.Empty);
+        }
+
+        [Test]
+        public void AValueThatFailsToDelete_IsKept_AndTheRestGoOn()
+        {
+            var ids = FakePlaynite.Ids(playnite.Tags, "A", "B", "C");
+            playnite.Tags.FailRemove = t => t.Name == "A";
+
+            var result = Delete(new JObject { ["field"] = "tags", ["unused"] = true });
+
+            Assert.That(result["deleted"].Strings(), Is.EquivalentTo(new[] { "B", "C" }));
+            Assert.That(result["kept"].Strings(), Is.EqualTo(new[] { "A" }));
+            Assert.That((string)result["failed"].Single()["value"], Is.EqualTo("A"));
+            Assert.That(gate.Budget.Remaining, Is.EqualTo(98));
+            Assert.That(Journal().Count, Is.EqualTo(2));
+        }
+
+        [Test]
         public void ValueTools_AreWriteTools_WithTheFieldEnum()
         {
             foreach (var tool in new IMcpTool[] { new RenameValueTool(playnite.Api), new MergeValuesTool(playnite.Api), new DeleteValuesTool(playnite.Api) })

@@ -82,8 +82,8 @@ namespace PlayniteMcp.Tests
 
             Assert.That((string)result["added"]["id"], Is.EqualTo(game.Id.ToString()));
             Assert.That((string)result["game"]["play"]["path"], Is.EqualTo(exe));
-            Assert.That(gate.Budget.Remaining, Is.EqualTo(9));
-            var entry = Json.Parse(File.ReadAllLines(Path.Combine(dir.Path, "changes.jsonl")).Single());
+            Assert.That(gate.Budget.Remaining, Is.EqualTo(8), "the game and the new source");
+            var entry = Json.Parse(File.ReadAllLines(Path.Combine(dir.Path, "changes.jsonl")).Last());
             Assert.That((string)entry["tool"], Is.EqualTo("add_game"));
             Assert.That((string)entry["id"], Is.EqualTo(game.Id.ToString()));
             Assert.That((string)entry["added"]["source"], Is.EqualTo("itch.io"));
@@ -177,12 +177,28 @@ namespace PlayniteMcp.Tests
         }
 
         [Test]
-        public void AFailedSave_IsReported_AndNotCharged()
+        public void AFailedSave_IsReported_AndNotCharged_AndTheNewSourceRemoved()
         {
             playnite.Games.FailAdd = _ => true;
-            Assert.That(Message(new JObject { ["name"] = "X", ["path"] = exe }), Does.StartWith("Playnite could not add the game: Disk full"));
+            Assert.That(Message(new JObject { ["name"] = "X", ["path"] = exe, ["source"] = "New store" }), Does.StartWith("Playnite could not add the game: Disk full"));
+            Assert.That(playnite.Sources.Count, Is.EqualTo(0));
             Assert.That(gate.Budget.Remaining, Is.EqualTo(10));
             Assert.That(File.Exists(Path.Combine(dir.Path, "changes.jsonl")), Is.False);
+        }
+
+        [Test]
+        public void ANewSource_CountsAndIsJournaled_AnExistingOneIsNot()
+        {
+            var steam = FakePlaynite.Id(playnite.Sources, "Steam");
+            Add(new JObject { ["name"] = "A", ["source"] = "steam" });
+            Assert.That(playnite.Games.Single().SourceId, Is.EqualTo(steam));
+            Assert.That(gate.Budget.Remaining, Is.EqualTo(9));
+
+            Add(new JObject { ["name"] = "B", ["source"] = "itch.io" });
+            Assert.That(gate.Budget.Remaining, Is.EqualTo(7));
+            var lines = File.ReadAllLines(Path.Combine(dir.Path, "changes.jsonl")).Select(Json.Parse).ToList();
+            Assert.That((string)lines[1]["created_source"]["name"], Is.EqualTo("itch.io"));
+            Assert.That((string)lines[2]["name"], Is.EqualTo("B"));
         }
     }
 }

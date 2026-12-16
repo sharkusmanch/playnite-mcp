@@ -228,6 +228,8 @@ namespace PlayniteMcp.Tests
             public bool Ready = true;
             public bool Progress;
             public Action OnClose;
+            /// <summary>Its Closing handler cancels a close, like an "unsaved changes" prompt.</summary>
+            public bool RefuseClose;
         }
 
         public List<Window> Windows = new List<Window>();
@@ -258,6 +260,11 @@ namespace PlayniteMcp.Tests
         public void Close(object window)
         {
             var w = (Window)window;
+            if (w.RefuseClose)
+            {
+                return;
+            }
+
             Windows.Remove(w);
             w.OnClose?.Invoke();
         }
@@ -303,6 +310,7 @@ namespace PlayniteMcp.Tests
             {
                 foreach (var w in windows.Windows.ToList())
                 {
+                    w.RefuseClose = false;
                     windows.Close(w);
                 }
             });
@@ -354,6 +362,71 @@ namespace PlayniteMcp.Tests
             Assert.That((string)journal[0]["label"], Is.EqualTo("Back up all"));
             Assert.That((string)journal[0]["menu"], Is.EqualTo("main menu | Extensions | Saves"));
             Assert.That((string)journal[1]["outcome"]["notifications"][0]["text"], Is.EqualTo("Backed up 3 games"));
+        }
+
+        [Test]
+        public void ItemsWithTheSameMenuAndLabel_GetTheirOwnIds()
+        {
+            var ran = new List<int>();
+            var plugin = Plugin();
+            plugin.Main.Add(new MainMenuItem { Description = "Restore", MenuSection = "@Saves", Action = _ => ran.Add(1) });
+            plugin.Main.Add(new MainMenuItem { Description = "Restore", MenuSection = "@Saves", Action = _ => ran.Add(2) });
+
+            var items = list.Run()["extensions"][0]["main_menu"][0]["items"].Select(i => (string)i["action"]).ToList();
+            Assert.That(items.Distinct().Count(), Is.EqualTo(2));
+
+            tool.Run($"{{'action':'{items[1]}','wait_seconds':1}}");
+            Assert.That(ran, Is.EqualTo(new[] { 2 }));
+        }
+
+        [Test]
+        public void TheOutcomeLine_IsNotCountedAgain_AfterARestart()
+        {
+            Plugin().Main.Add(new MainMenuItem { Description = "Item", Action = _ => Notify("done") });
+            tool.Run($"{{'action':'{ActionOf("Item")}','wait_seconds':5}}");
+
+            Assert.That(Journal().Count, Is.EqualTo(2));
+            Assert.That((int)Journal()[1]["changes"], Is.EqualTo(0));
+            var restored = new ChangeBudget(10);
+            restored.RestoreFrom(System.IO.Path.Combine(dir.Path, "changes.jsonl"));
+            Assert.That(restored.Remaining, Is.EqualTo(9));
+        }
+
+        [Test]
+        public void AWindowThatRefusesToClose_IsReportedOpen()
+        {
+            Plugin().Main.Add(new MainMenuItem
+            {
+                Description = "Edit",
+                Action = _ => windows.Windows.Add(new FakeWindows.Window { Title = "Unsaved changes", RefuseClose = true })
+            });
+
+            var result = tool.Run($"{{'action':'{ActionOf("Edit")}','wait_seconds':1}}");
+            var window = result["windows"].Single();
+            Assert.That((string)window["close_error"], Is.EqualTo("the window did not close"));
+            Assert.That(window["closed"], Is.Null);
+            Assert.That((string)result["note"], Does.Contain("1 window(s) the item opened are still open"));
+        }
+
+        [Test]
+        public void AWindowOpenedLongAfterTheItemFinished_IsLeftAlone()
+        {
+            Plugin().Main.Add(new MainMenuItem { Description = "Quick", Action = _ => { } });
+            var action = ActionOf("Quick");
+            var late = new FakeWindows.Window { Title = "Settings" };
+            var timer = new System.Threading.Timer(_ => UiThread.Dispatcher.BeginInvoke(new Action(() => windows.Windows.Add(late))),
+                null, RunExtensionActionTool.OwnWindowGrace + TimeSpan.FromSeconds(0.7), System.Threading.Timeout.InfiniteTimeSpan);
+            try
+            {
+                var result = tool.Run($"{{'action':'{action}','wait_seconds':5}}");
+                Assert.That(windows.Windows, Does.Contain(late), "not closed");
+                Assert.That((string)result["windows"].Single()["not_closed"], Is.EqualTo("opened after the item had finished"));
+                Assert.That((string)result["note"], Does.Contain("may be someone's at the PC"));
+            }
+            finally
+            {
+                timer.Dispose();
+            }
         }
 
         [Test]

@@ -191,10 +191,18 @@ namespace PlayniteMcp.Tools
         private static void Add(Extension extension, string kind, string menu, string label, Action<List<Game>> invoke)
         {
             label = label.Trim();
+            var id = ActionId(extension.Id, kind, menu, label);
+            // Two items with the same menu and label: the later ones get the hash of their position too, so each can be run.
+            var same = extension.Entries.Count(e => e.Kind == kind && e.Menu == menu && e.Label == label);
+            if (same > 0)
+            {
+                id = ActionId(extension.Id, kind, menu, label + "\n#" + (same + 1));
+            }
+
             extension.Entries.Add(new Entry
             {
                 Plugin = extension.Plugin, Kind = kind, Menu = menu, Label = label, Invoke = invoke,
-                ActionId = ActionId(extension.Id, kind, menu, label)
+                ActionId = id
             });
         }
 

@@ -67,7 +67,7 @@ namespace PlayniteMcp.Tools
             }
 
             // Single characters are title bar glyphs (Marlett "0", "1", "r" for minimize, maximize, close).
-            var labels = buttons.Where(b => b.Length > 1).Distinct().ToList();
+            var labels = buttons.Where(b => b.Length > 1).Distinct().Take(MaxTexts).ToList();
             if (labels.Count > 0)
             {
                 result["buttons"] = new JArray(labels);
@@ -87,7 +87,7 @@ namespace PlayniteMcp.Tools
         /// <summary>Texts in the visual tree (templates included) or, before the window rendered, the logical tree.</summary>
         private static void Walk(DependencyObject node, List<string> buttons, List<string> texts, int depth)
         {
-            if (node == null || depth > 60 || texts.Count > MaxTexts * 3)
+            if (node == null || depth > 60 || texts.Count > MaxTexts * 3 || buttons.Count > MaxTexts * 3)
             {
                 return;
             }
@@ -218,7 +218,18 @@ namespace PlayniteMcp.Tools
             public string ExtensionName;
             public HashSet<object> WindowsBefore;
             public HashSet<string> NotificationsBefore;
+
+            /// <summary>When the item returned or a progress window it opened finished; UI thread only.</summary>
+            public DateTime? LastOwnActivity;
+
+            /// <summary>New notifications beyond <see cref="MaxNotifications"/>.</summary>
+            public int MoreNotifications;
         }
+
+        public const int MaxNotifications = 20;
+
+        /// <summary>A window that opens this long after the item last did something is not taken for the item's.</summary>
+        public static readonly TimeSpan OwnWindowGrace = TimeSpan.FromSeconds(3);
 
         public object Execute(JObject arguments)
         {
@@ -270,9 +281,27 @@ namespace PlayniteMcp.Tools
                         $"list them again with list_extension_actions. {Nothing}");
                 }
 
+                var chosen = found.Item2;
+
+                // Charged and journaled with the checks, before it runs: an item may never return (a dialog left for the user).
+                gate.Budget.Record(1);
+                gate.Journal(new[]
+                {
+                    new JObject
+                    {
+                        ["time"] = DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture),
+                        ["tool"] = Name,
+                        ["call"] = call,
+                        ["extension"] = found.Item1.Name,
+                        ["menu"] = chosen.Kind.Replace('_', ' ') + (string.IsNullOrEmpty(chosen.Menu) ? "" : " | " + chosen.Menu),
+                        ["label"] = chosen.Label,
+                        ["ids"] = new JArray(chosen.Kind == ExtensionMenus.GameMenu ? games.Select(g => g.Id.ToString()) : Enumerable.Empty<string>())
+                    }
+                });
+
                 return new Run
                 {
-                    Entry = found.Item2,
+                    Entry = chosen,
                     ExtensionName = found.Item1.Name,
                     WindowsBefore = new HashSet<object>(windows.Open()),
                     NotificationsBefore = new HashSet<string>(Notifications().Select(Key))
@@ -290,28 +319,20 @@ namespace PlayniteMcp.Tools
 
             result["call"] = call;
 
-            // Journaled before it runs: an item may never return (a dialog left for the user).
-            gate.Budget.Record(1);
-            gate.Journal(new[]
-            {
-                new JObject
-                {
-                    ["time"] = DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture),
-                    ["tool"] = Name,
-                    ["call"] = call,
-                    ["extension"] = run.ExtensionName,
-                    ["menu"] = entry.Kind.Replace('_', ' ') + (string.IsNullOrEmpty(entry.Menu) ? "" : " | " + entry.Menu),
-                    ["label"] = entry.Label,
-                    ["ids"] = new JArray(entry.Kind == ExtensionMenus.GameMenu ? games.Select(g => g.Id.ToString()) : Enumerable.Empty<string>())
-                }
-            });
-
             var returned = new ManualResetEventSlim();
             Exception error = null;
+            var cancelled = false;
             dispatcher.BeginInvoke(new Action(() =>
             {
                 try
                 {
+                    // The user may have turned writes off since the checks.
+                    if (!gate.IsOpen)
+                    {
+                        cancelled = true;
+                        return;
+                    }
+
                     entry.Invoke(games);
                 }
                 catch (Exception e)
@@ -321,6 +342,8 @@ namespace PlayniteMcp.Tools
                 }
                 finally
                 {
+                    // Set on the UI thread, where Poll reads it.
+                    run.LastOwnActivity = DateTime.UtcNow;
                     returned.Set();
                 }
             }));
@@ -336,7 +359,7 @@ namespace PlayniteMcp.Tools
             while (true)
             {
                 var now = DateTime.UtcNow;
-                busy = !Poll(dispatcher, run, seen, seenNotifications, notifications, leave, out open, out working, out var changed);
+                busy = !Poll(dispatcher, run, returned, seen, seenNotifications, notifications, leave, out open, out working, out var changed);
                 if (changed)
                 {
                     lastEvent = now;
@@ -356,24 +379,46 @@ namespace PlayniteMcp.Tools
                 Thread.Sleep(pollInterval);
             }
 
-            if (error != null)
+            if (cancelled)
+            {
+                result["error"] = "Not run: writes or extension actions were turned off before the item started.";
+            }
+            else if (error != null)
             {
                 result["error"] = $"{error.GetType().Name}: {error.Message}";
             }
 
-            result["returned"] = returned.IsSet;
-            if (seen.Count > 0)
+            result["returned"] = returned.IsSet && !cancelled;
+
+            // A poll the UI thread never finished may still be running: copy under its lock.
+            JArray windowRows;
+            lock (seen)
             {
-                result["windows"] = new JArray(seen.Values);
+                windowRows = new JArray(seen.Values.Select(w => w.DeepClone()));
+                if (notifications.Count > 0)
+                {
+                    result["notifications"] = notifications.DeepClone();
+                }
+
+                if (run.MoreNotifications > 0)
+                {
+                    result["more_notifications"] = run.MoreNotifications;
+                }
             }
 
-            if (notifications.Count > 0)
+            if (windowRows.Count > 0)
             {
-                result["notifications"] = notifications;
+                result["windows"] = windowRows;
             }
 
             var notes = new List<string>();
-            var closed = seen.Values.Count(w => (bool?)w["closed"] == true);
+            var closed = windowRows.Count(w => (bool?)w["closed"] == true);
+            var unrelated = windowRows.Count(w => w["not_closed"] != null);
+            if (unrelated > 0)
+            {
+                notes.Add($"{unrelated} window(s) opened well after the item returned were left open: they may be someone's at the PC, not the item's.");
+            }
+
             if (closed > 0)
             {
                 notes.Add($"The item opened {closed} window(s), closed unanswered: what it asked or showed is under 'windows'. " +
@@ -401,7 +446,7 @@ namespace PlayniteMcp.Tools
                 notes.Add($"The item had not returned after {wait.TotalSeconds:0} s.");
             }
 
-            if (returned.IsSet && error == null && seen.Count == 0 && notifications.Count == 0)
+            if (returned.IsSet && error == null && !cancelled && windowRows.Count == 0 && result["notifications"] == null)
             {
                 notes.Add("The item returned without opening a window or posting a notification. It may still be working in the background, " +
                     "or it reports nothing; check its effect with the other tools.");
@@ -419,6 +464,8 @@ namespace PlayniteMcp.Tools
                     ["time"] = DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture),
                     ["tool"] = Name,
                     ["call"] = call,
+                    // Not a change of its own: the run was counted when it started.
+                    ["changes"] = 0,
                     ["outcome"] = new JObject
                     {
                         ["returned"] = returned.IsSet,
@@ -436,7 +483,7 @@ namespace PlayniteMcp.Tools
         /// Looks at Playnite's windows and notifications on the UI thread. A modal dialog's message loop still runs this,
         /// so it works while an item waits for an answer. False when the UI thread did not answer in time.
         /// </summary>
-        private bool Poll(Dispatcher dispatcher, Run run, Dictionary<object, JObject> seen, HashSet<string> seenNotifications,
+        private bool Poll(Dispatcher dispatcher, Run run, ManualResetEventSlim returned, Dictionary<object, JObject> seen, HashSet<string> seenNotifications,
             JArray notifications, bool leave, out int open, out int working, out bool changed)
         {
             var stillOpen = 0;
@@ -444,62 +491,91 @@ namespace PlayniteMcp.Tools
             var anyNew = false;
             var operation = dispatcher.BeginInvoke(new Action(() =>
             {
-                var current = windows.Open();
-                foreach (var window in current.Where(w => !run.WindowsBefore.Contains(w)))
+                lock (seen)
                 {
-                    if (!seen.TryGetValue(window, out var info))
+                    var current = windows.Open();
+                    foreach (var window in current.Where(w => !run.WindowsBefore.Contains(w)))
                     {
-                        // Read once loaded: bound texts are empty before that. Counted as open meanwhile.
-                        if (!windows.IsReady(window))
+                        if (!seen.TryGetValue(window, out var info))
                         {
-                            stillOpen++;
+                            // Read once loaded: bound texts are empty before that. Counted as open meanwhile.
+                            if (!windows.IsReady(window))
+                            {
+                                stillOpen++;
+                                anyNew = true;
+                                continue;
+                            }
+
+                            info = SafeDescribe(window);
+                            if (windows.IsProgress(window))
+                            {
+                                info["progress"] = true;
+                            }
+                            else if (returned.IsSet && run.LastOwnActivity.HasValue && DateTime.UtcNow - run.LastOwnActivity.Value > OwnWindowGrace)
+                            {
+                                // Opened well after the item finished: perhaps someone at the PC, so it is not closed.
+                                info["not_closed"] = "opened after the item had finished";
+                            }
+
+                            seen[window] = info;
                             anyNew = true;
-                            continue;
                         }
 
-                        info = SafeDescribe(window);
-                        if (windows.IsProgress(window))
+                        // Progress windows close themselves when the work ends; closing one early leaves the work running.
+                        if (!leave && (bool?)info["closed"] != true && info["progress"] == null && info["not_closed"] == null && info["close_error"] == null)
                         {
-                            info["progress"] = true;
+                            try
+                            {
+                                windows.Close(window);
+                                if (windows.Open().Contains(window))
+                                {
+                                    // Its Closing handler refused (unsaved changes, a question of its own).
+                                    info["close_error"] = "the window did not close";
+                                }
+                                else
+                                {
+                                    info["closed"] = true;
+                                }
+                            }
+                            catch (Exception e)
+                            {
+                                info["close_error"] = e.Message;
+                            }
                         }
-
-                        seen[window] = info;
-                        anyNew = true;
                     }
 
-                    // Progress windows close themselves when the work ends; closing one early leaves the work running.
-                    if (!leave && (bool?)info["closed"] != true && info["progress"] == null)
+                    var openNow = new HashSet<object>(windows.Open());
+                    foreach (var pair in seen)
                     {
-                        try
+                        if (!openNow.Contains(pair.Key) && (bool?)pair.Value["closed"] != true && pair.Value["gone"] == null && pair.Value["finished"] == null)
                         {
-                            windows.Close(window);
-                            info["closed"] = true;
-                        }
-                        catch (Exception e)
-                        {
-                            info["close_error"] = e.Message;
+                            pair.Value[pair.Value["progress"] != null ? "finished" : "gone"] = true;
+                            if (pair.Value["progress"] != null)
+                            {
+                                run.LastOwnActivity = DateTime.UtcNow;
+                            }
+
+                            anyNew = true;
                         }
                     }
-                }
 
-                var openNow = new HashSet<object>(windows.Open());
-                foreach (var pair in seen)
-                {
-                    if (!openNow.Contains(pair.Key) && (bool?)pair.Value["closed"] != true && pair.Value["gone"] == null && pair.Value["finished"] == null)
+                    progressOpen = seen.Count(p => p.Value["progress"] != null && openNow.Contains(p.Key));
+                    stillOpen += seen.Count(p => p.Value["progress"] == null && p.Value["not_closed"] == null && openNow.Contains(p.Key));
+                    foreach (var message in Notifications())
                     {
-                        pair.Value[pair.Value["progress"] != null ? "finished" : "gone"] = true;
-                        anyNew = true;
-                    }
-                }
+                        if (seenNotifications.Add(Key(message)))
+                        {
+                            if (notifications.Count < MaxNotifications)
+                            {
+                                notifications.Add(NotificationFormat.ToJson(message));
+                            }
+                            else
+                            {
+                                run.MoreNotifications++;
+                            }
 
-                progressOpen = seen.Count(p => p.Value["progress"] != null && openNow.Contains(p.Key));
-                stillOpen += seen.Count(p => p.Value["progress"] == null && openNow.Contains(p.Key));
-                foreach (var message in Notifications())
-                {
-                    if (seenNotifications.Add(Key(message)))
-                    {
-                        notifications.Add(new JObject { ["text"] = message.Text, ["type"] = message.Type.ToString().ToLowerInvariant() });
-                        anyNew = true;
+                            anyNew = true;
+                        }
                     }
                 }
             }));

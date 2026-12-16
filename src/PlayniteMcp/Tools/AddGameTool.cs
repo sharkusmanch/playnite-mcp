@@ -177,19 +177,25 @@ namespace PlayniteMcp.Tools
                 return null;
             }
 
-            if (!Regex.IsMatch(path, @"^[A-Za-z]:\\") || path.IndexOfAny(System.IO.Path.GetInvalidPathChars()) >= 0 || path.IndexOf(':', 2) >= 0)
+            bool Local(string p) => Regex.IsMatch(p, @"^[A-Za-z]:\\") && p.IndexOfAny(System.IO.Path.GetInvalidPathChars()) < 0 && p.IndexOf(':', 2) < 0;
+            var message = $"'{key}' must be a full path on a drive of the PC, like C:\\Games\\Game\\game.exe. {Nothing}";
+            if (!Local(path))
             {
-                throw new McpToolException($"'{key}' must be a full path on a drive of the PC, like C:\\Games\\Game\\game.exe. {Nothing}");
+                throw new McpToolException(message);
             }
 
+            string full;
             try
             {
-                return System.IO.Path.GetFullPath(path);
+                full = System.IO.Path.GetFullPath(path);
             }
             catch (Exception e) when (e is ArgumentException || e is NotSupportedException || e is PathTooLongException)
             {
                 throw new McpToolException($"'{key}' is not a valid path. {Nothing}");
             }
+
+            // Normalizing can turn a device name (C:\x\CON) into a \\.\ path.
+            return Local(full) ? full : throw new McpToolException(message);
         }
 
         private static void CheckPaths(Request request)
@@ -279,10 +285,14 @@ namespace PlayniteMcp.Tools
                 }
             }
 
-            if (1 > gate.Budget.Remaining)
+            var existingSource = request.Source == null ? null
+                : LibraryIndex.Snapshot(db.Sources).FirstOrDefault(s => string.Equals(s.Name, request.Source, StringComparison.InvariantCultureIgnoreCase));
+            var newSource = request.Source != null && existingSource == null;
+            var planned = newSource ? 2 : 1;
+            if (planned > gate.Budget.Remaining)
             {
                 throw new McpToolException(
-                    $"This call would make 1 change, but only {gate.Budget.Remaining} more are allowed in the next hour " +
+                    $"This call would make {planned} change(s), but only {gate.Budget.Remaining} more are allowed in the next hour " +
                     $"(limit {gate.Budget.MaxChangesPerHour} per hour, set in the Playnite MCP Server settings). {Nothing}");
             }
 
@@ -332,41 +342,64 @@ namespace PlayniteMcp.Tools
                 game.Roms = new ObservableCollection<GameRom> { new GameRom(System.IO.Path.GetFileNameWithoutExtension(request.Rom), request.Rom) };
             }
 
-            var changes = 0;
             var callId = Guid.NewGuid().ToString("N").Substring(0, 12);
+            JObject Entry() => new JObject
+            {
+                ["time"] = DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture),
+                ["tool"] = Name,
+                ["call"] = callId
+            };
+
+            GameSource created = null;
             try
             {
-                if (request.Source != null)
+                if (existingSource != null)
                 {
-                    game.SourceId = db.Sources.Add(request.Source).Id;
+                    game.SourceId = existingSource.Id;
+                }
+                else if (newSource)
+                {
+                    created = new GameSource(request.Source);
+                    db.Sources.Add(created);
+                    game.SourceId = created.Id;
                 }
 
                 db.Games.Add(game);
-                changes = 1;
             }
             catch (Exception e)
             {
                 logger.Error(e, $"MCP add_game could not add '{request.Name}'.");
+                if (created != null && db.Sources.Get(created.Id) != null)
+                {
+                    try
+                    {
+                        db.Sources.Remove(created.Id);
+                    }
+                    catch (Exception removeError)
+                    {
+                        logger.Error(removeError, $"MCP add_game could not remove the source it created, {created.Id}.");
+                    }
+                }
+
                 throw new McpToolException($"Playnite could not add the game: {e.Message}. {Nothing}");
             }
-            finally
+
+            gate.Budget.Record(planned);
+            var details = Details(game, request, platforms, emulator, profile);
+            var journal = new List<JObject>();
+            if (created != null)
             {
-                gate.Budget.Record(changes);
+                var source = Entry();
+                source["created_source"] = new JObject { ["id"] = created.Id.ToString(), ["name"] = created.Name };
+                journal.Add(source);
             }
 
-            var details = Details(game, request, platforms, emulator, profile);
-            gate.Journal(new List<JObject>
-            {
-                new JObject
-                {
-                    ["time"] = DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture),
-                    ["tool"] = Name,
-                    ["call"] = callId,
-                    ["id"] = game.Id.ToString(),
-                    ["name"] = game.Name,
-                    ["added"] = details
-                }
-            });
+            var entry = Entry();
+            entry["id"] = game.Id.ToString();
+            entry["name"] = game.Name;
+            entry["added"] = details;
+            journal.Add(entry);
+            gate.Journal(journal);
 
             return new JObject
             {
