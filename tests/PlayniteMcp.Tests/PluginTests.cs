@@ -118,10 +118,10 @@ namespace PlayniteMcp.Tests
                 "get_playnite_info", "list_extension_actions", "run_extension_action", "get_running_game", "get_selected_games", "list_emulators", "find_duplicates", "find_metadata_gaps", "set_completion_status", "add_tags", "remove_tags", "rename_value", "merge_values", "delete_values", "set_favorite", "set_hidden", "set_user_score", "append_note",
                 "update_game_metadata", "set_game_image", "remove_games", "list_filter_presets", "save_filter_preset", "delete_filter_presets",
                 "apply_filter_preset", "select_games", "dismiss_notifications", "list_import_exclusions", "add_import_exclusions", "remove_import_exclusions", "update_library",
-                "get_install_status", "install_game", "uninstall_game", "start_game"
+                "get_install_status", "install_game", "uninstall_game", "start_game", "add_game"
             }));
             // Game control and extension actions are off by default, so their four tools stay disabled even with modifications allowed.
-            Assert.That(tools.Count(t => ((string)t["description"]).StartsWith("[Disabled")), Is.EqualTo(writes ? 4 : 25));
+            Assert.That(tools.Count(t => ((string)t["description"]).StartsWith("[Disabled")), Is.EqualTo(writes ? 5 : 26));
             Assert.That(((string)init["instructions"]).Contains("Game control is currently disabled"), Is.True);
         }
 
@@ -404,7 +404,7 @@ namespace PlayniteMcp.Tests
 
             Assert.That((string)Rpc(port, "ro", "{\"id\":1,\"method\":\"initialize\"}")["result"]["instructions"], Does.EndWith("write tools will refuse to run."));
             var tools = Rpc(port, "ro", "{\"id\":1,\"method\":\"tools/list\"}")["result"]["tools"];
-            Assert.That(tools.Count(t => ((string)t["description"]).StartsWith("[Disabled: this connection uses the read-only access token.]")), Is.EqualTo(25));
+            Assert.That(tools.Count(t => ((string)t["description"]).StartsWith("[Disabled: this connection uses the read-only access token.]")), Is.EqualTo(26));
             Assert.That((bool)Rpc(port, "ro", "{\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"get_library_stats\"}}")["result"]["isError"], Is.False);
 
             var refused = Rpc(port, "ro", call)["result"];
