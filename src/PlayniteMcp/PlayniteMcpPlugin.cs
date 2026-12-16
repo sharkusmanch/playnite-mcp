@@ -185,6 +185,7 @@ namespace PlayniteMcp
             {
                 new GetLibraryStatsTool(PlayniteApi),
                 new GetLibraryHealthTool(PlayniteApi),
+                new ListNotificationsTool(PlayniteApi),
                 search,
                 new GetGameTool(PlayniteApi),
                 new FetchMetadataTool(PlayniteApi),
@@ -213,6 +214,7 @@ namespace PlayniteMcp
                 new DeleteFilterPresetsTool(PlayniteApi, gate),
                 new ApplyFilterPresetTool(PlayniteApi, gate),
                 new SelectGamesTool(PlayniteApi, gate),
+                new DismissNotificationsTool(PlayniteApi, gate),
                 new ListImportExclusionsTool(PlayniteApi),
                 new AddImportExclusionsTool(PlayniteApi, gate),
                 new RemoveImportExclusionsTool(PlayniteApi, gate),

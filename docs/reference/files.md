@@ -33,6 +33,8 @@ and, depending on the tool:
 | `previous`, `previous_filter` | `apply_filter_preset`. |
 | `event`, `scope`, `games_added`, `error` | `update_library`, when it starts and when it ends. |
 | `method`, `app_id`, `library`, `command`, `event`, `install_directory` | `install_game`, `uninstall_game`: the request, then what Steam or Playnite reported. |
+| `extension`, `menu`, `label`, `ids`, then `outcome` | `run_extension_action`: the item before it runs (`menu` starts with `main menu` or `game menu`), then a second entry with what it did (`returned`, `error`, `windows`, `notifications`). |
+| `id`, `type`, `text` | `dismiss_notifications`: each dismissed notification. |
 
 The hourly change limit is rebuilt from this file when Playnite starts.
 
