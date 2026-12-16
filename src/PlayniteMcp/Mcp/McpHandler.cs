@@ -42,18 +42,35 @@ namespace PlayniteMcp.Mcp
         private const string GameControlAndWritesDisabledNote =
             "[Disabled: requires \"Allow modifications\" and \"Allow game control\" in the Playnite MCP Server extension settings.] ";
 
+        public const string ExtensionActionsDisabledMessage =
+            "Extension actions are disabled. Ask the user to enable \"Allow extension actions\" in Playnite: " +
+            "Add-ons > Extensions settings > Generic > Playnite MCP Server, then save. Nothing was run.";
+
+        public const string ExtensionActionsAndWritesDisabledMessage =
+            "Extension actions are disabled. Ask the user to enable both \"Allow modifications\" and \"Allow extension actions\" in Playnite: " +
+            "Add-ons > Extensions settings > Generic > Playnite MCP Server, then save. Nothing was run.";
+
+        private const string ExtensionActionsDisabledNote =
+            "[Disabled: requires \"Allow extension actions\" in the Playnite MCP Server extension settings.] ";
+
+        private const string ExtensionActionsAndWritesDisabledNote =
+            "[Disabled: requires \"Allow modifications\" and \"Allow extension actions\" in the Playnite MCP Server extension settings.] ";
+
         private readonly string serverVersion;
         private readonly string instructions;
         private readonly bool allowWrites;
         private readonly bool allowGameControl;
+        private readonly bool allowExtensionActions;
         private readonly Dictionary<string, IMcpTool> tools;
 
-        public McpHandler(string serverVersion, string instructions, bool allowWrites, IEnumerable<IMcpTool> tools, bool allowGameControl = false)
+        public McpHandler(string serverVersion, string instructions, bool allowWrites, IEnumerable<IMcpTool> tools, bool allowGameControl = false,
+            bool allowExtensionActions = false)
         {
             this.serverVersion = serverVersion;
             this.instructions = instructions;
             this.allowWrites = allowWrites;
             this.allowGameControl = allowGameControl;
+            this.allowExtensionActions = allowExtensionActions;
             this.tools = tools.ToDictionary(t => t.Name);
         }
 
@@ -68,6 +85,13 @@ namespace PlayniteMcp.Mcp
             if (!canWrite)
             {
                 return ReadOnlyAccessNote;
+            }
+
+            if (tool is IMcpExtensionActionTool)
+            {
+                return allowExtensionActions
+                    ? (allowWrites ? null : WritesDisabledNote)
+                    : (allowWrites ? ExtensionActionsDisabledNote : ExtensionActionsAndWritesDisabledNote);
             }
 
             var control = tool is IMcpGameControlTool;
@@ -195,6 +219,11 @@ namespace PlayniteMcp.Mcp
             if (tool is IMcpGameControlTool && !allowGameControl)
             {
                 return ToolResult(allowWrites ? GameControlDisabledMessage : GameControlAndWritesDisabledMessage, isError: true);
+            }
+
+            if (tool is IMcpExtensionActionTool && !allowExtensionActions)
+            {
+                return ToolResult(allowWrites ? ExtensionActionsDisabledMessage : ExtensionActionsAndWritesDisabledMessage, isError: true);
             }
 
             if (tool is IMcpWriteTool && !allowWrites)

@@ -114,14 +114,14 @@ namespace PlayniteMcp.Tests
             var tools = Rpc(port, "tok", "{\"id\":1,\"method\":\"tools/list\"}")["result"]["tools"];
             Assert.That(tools.Select(t => (string)t["name"]), Is.EqualTo(new[]
             {
-                "get_library_stats", "get_library_health", "search_games", "get_game", "fetch_metadata", "list_values", "get_recently_played", "get_most_played",
-                "get_playnite_info", "get_running_game", "list_emulators", "find_duplicates", "find_metadata_gaps", "set_completion_status", "add_tags", "remove_tags", "set_favorite", "set_hidden", "set_user_score", "append_note",
+                "get_library_stats", "get_library_health", "list_notifications", "search_games", "get_game", "fetch_metadata", "list_values", "get_recently_played", "get_most_played",
+                "get_playnite_info", "list_extension_actions", "run_extension_action", "get_running_game", "get_selected_games", "list_emulators", "find_duplicates", "find_metadata_gaps", "set_completion_status", "add_tags", "remove_tags", "rename_value", "merge_values", "delete_values", "set_favorite", "set_hidden", "set_user_score", "append_note",
                 "update_game_metadata", "set_game_image", "remove_games", "list_filter_presets", "save_filter_preset", "delete_filter_presets",
-                "apply_filter_preset", "select_games", "list_import_exclusions", "add_import_exclusions", "remove_import_exclusions", "update_library",
-                "get_install_status", "install_game", "uninstall_game", "start_game"
+                "apply_filter_preset", "select_games", "dismiss_notifications", "list_import_exclusions", "add_import_exclusions", "remove_import_exclusions", "update_library",
+                "get_install_status", "install_game", "uninstall_game", "start_game", "add_game"
             }));
-            // Game control is off by default, so its three tools stay disabled even with modifications allowed.
-            Assert.That(tools.Count(t => ((string)t["description"]).StartsWith("[Disabled")), Is.EqualTo(writes ? 3 : 20));
+            // Game control and extension actions are off by default, so their four tools stay disabled even with modifications allowed.
+            Assert.That(tools.Count(t => ((string)t["description"]).StartsWith("[Disabled")), Is.EqualTo(writes ? 5 : 26));
             Assert.That(((string)init["instructions"]).Contains("Game control is currently disabled"), Is.True);
         }
 
@@ -146,6 +146,26 @@ namespace PlayniteMcp.Tests
         }
 
         [Test]
+        public void ExtensionActions_AreOffByDefault_AndTheSettingIsSavedAndApplied()
+        {
+            Load(writes: true);
+            plugin.OnApplicationStarted(null);
+            var call = "{\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"run_extension_action\",\"arguments\":{\"action\":\"0000000000\"}}}";
+            Assert.That(ViewModel().AllowExtensionActions, Is.False);
+            Assert.That((string)Rpc(port, "tok", call)["result"]["content"][0]["text"], Is.EqualTo(McpHandler.ExtensionActionsDisabledMessage));
+            Assert.That((string)Rpc(port, "tok", "{\"id\":1,\"method\":\"initialize\"}")["result"]["instructions"], Does.Contain("Extension actions are currently disabled"));
+
+            var settings = ViewModel();
+            settings.AllowExtensionActions = true;
+            settings.EndEdit();
+            Assert.That(Saved().AllowExtensionActions, Is.True);
+            Assert.That(ViewModel().AllowExtensionActions, Is.True);
+            Assert.That((string)Rpc(port, "tok", "{\"id\":1,\"method\":\"initialize\"}")["result"]["instructions"], Does.Not.Contain("Extension actions are currently disabled"));
+            // The tool itself now runs, and refuses the unknown action.
+            Assert.That((string)Rpc(port, "tok", call)["result"]["content"][0]["text"], Does.Contain("No item has action '0000000000'"));
+        }
+
+        [Test]
         public void GameControlCall_RunsOnlyWithBothSettings()
         {
             var game = playnite.Game("Not Installed");
@@ -158,7 +178,8 @@ namespace PlayniteMcp.Tests
             settings.AllowGameControl = true;
             settings.EndEdit();
             var tools = Rpc(port, "tok", "{\"id\":1,\"method\":\"tools/list\"}")["result"]["tools"];
-            Assert.That(tools.Count(t => ((string)t["description"]).StartsWith("[Disabled")), Is.EqualTo(0));
+            Assert.That(tools.Where(t => ((string)t["description"]).StartsWith("[Disabled")).Select(t => (string)t["name"]), Is.EqualTo(new[] { "run_extension_action" }),
+                "extension actions have their own setting");
             Assert.That((string)Rpc(port, "tok", "{\"id\":1,\"method\":\"initialize\"}")["result"]["instructions"], Does.Not.Contain("Game control is currently disabled"));
 
             // The tool itself now runs, and refuses because the game is not installed.
@@ -383,7 +404,7 @@ namespace PlayniteMcp.Tests
 
             Assert.That((string)Rpc(port, "ro", "{\"id\":1,\"method\":\"initialize\"}")["result"]["instructions"], Does.EndWith("write tools will refuse to run."));
             var tools = Rpc(port, "ro", "{\"id\":1,\"method\":\"tools/list\"}")["result"]["tools"];
-            Assert.That(tools.Count(t => ((string)t["description"]).StartsWith("[Disabled: this connection uses the read-only access token.]")), Is.EqualTo(20));
+            Assert.That(tools.Count(t => ((string)t["description"]).StartsWith("[Disabled: this connection uses the read-only access token.]")), Is.EqualTo(26));
             Assert.That((bool)Rpc(port, "ro", "{\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"get_library_stats\"}}")["result"]["isError"], Is.False);
 
             var refused = Rpc(port, "ro", call)["result"];

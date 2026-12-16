@@ -98,6 +98,58 @@ namespace PlayniteMcp.Tests
         }
     }
 
+    public class StubExtensionActionTool : StubTool, IMcpExtensionActionTool
+    {
+        public override string Name => "extension_thing";
+    }
+
+    public class ExtensionActionGatingTests
+    {
+        private StubExtensionActionTool tool;
+
+        [SetUp]
+        public void SetUp() => tool = new StubExtensionActionTool();
+
+        private McpHandler Handler(bool writes, bool gameControl, bool extensionActions) =>
+            new McpHandler("1.2.3", "Be nice.", writes, new IMcpTool[] { tool }, gameControl, extensionActions);
+
+        private static JObject Call(McpHandler handler, bool canWrite = true) =>
+            (JObject)handler.Handle(Json.Parse("{'id':1,'method':'tools/call','params':{'name':'extension_thing'}}"), canWrite)["result"];
+
+        private static string Description(McpHandler handler, bool canWrite = true) =>
+            (string)handler.Handle(Json.Parse("{'id':1,'method':'tools/list'}"), canWrite)["result"]["tools"][0]["description"];
+
+        [TestCase(false, false, "[Disabled: requires \"Allow modifications\" and \"Allow extension actions\" in the Playnite MCP Server extension settings.] ")]
+        [TestCase(false, true, "[Disabled: requires \"Allow modifications\" in the Playnite MCP Server extension settings.] ")]
+        [TestCase(true, false, "[Disabled: requires \"Allow extension actions\" in the Playnite MCP Server extension settings.] ")]
+        [TestCase(true, true, "")]
+        public void Listed_WithTheReasonItIsDisabled_GameControlPlaysNoPart(bool writes, bool extensionActions, string note)
+        {
+            Assert.That(Description(Handler(writes, true, extensionActions)), Is.EqualTo(note + "Describes extension_thing"));
+            Assert.That(Description(Handler(writes, false, extensionActions)), Is.EqualTo(note + "Describes extension_thing"));
+        }
+
+        [TestCase(false, false, McpHandler.ExtensionActionsAndWritesDisabledMessage)]
+        [TestCase(false, true, McpHandler.WritesDisabledMessage)]
+        [TestCase(true, false, McpHandler.ExtensionActionsDisabledMessage)]
+        public void Call_IsRefusedUnlessBothSettingsAreOn(bool writes, bool extensionActions, string expected)
+        {
+            var result = Call(Handler(writes, true, extensionActions));
+            Assert.That((bool)result["isError"], Is.True);
+            Assert.That((string)result["content"][0]["text"], Is.EqualTo(expected));
+            Assert.That(tool.Calls, Is.Empty);
+        }
+
+        [Test]
+        public void Call_RunsWithBothSettings_AndNeverWithTheReadOnlyToken()
+        {
+            Assert.That((string)Call(Handler(true, true, true), canWrite: false)["content"][0]["text"], Is.EqualTo(McpHandler.ReadOnlyAccessMessage));
+            Assert.That(tool.Calls, Is.Empty);
+            Assert.That((bool)Call(Handler(true, false, true))["isError"], Is.False);
+            Assert.That(tool.Calls, Has.Count.EqualTo(1));
+        }
+    }
+
     public class McpHandlerTests
     {
         private StubTool read;

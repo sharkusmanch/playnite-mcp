@@ -27,6 +27,14 @@ namespace PlayniteMcp.Mcp
     {
     }
 
+    /// <summary>
+    /// A tool that runs other extensions' menu items; needs "Allow extension actions" as well as "Allow modifications"
+    /// and the full-access token.
+    /// </summary>
+    public interface IMcpExtensionActionTool : IMcpWriteTool
+    {
+    }
+
     /// <summary>Thrown by tools for invalid input; reported back to the model as a tool error.</summary>
     public class McpToolException : System.Exception
     {

@@ -59,7 +59,49 @@ namespace PlayniteMcp.Tests
                 'genres':['A','B','C','D','E'],'hidden':true,'tags':['t'],'features':['f'],'series':['s'],'categories':['c'],
                 'added':'2023-01-05','release_date':'2020-05-07','modified':'2023-02-06','age_ratings':['PEGI 12'],'regions':['World'],
                 'version':'1.4','install_directory':'D:\\Games\\Full','links':[{'name':'Site','url':'http://x'}],
-                'notes':'my notes','description':'Hello & bye'}").Compact()));
+                'notes':'my notes','description':'Hello & bye',
+                'play_history':{'playtime_seconds':0,'play_count':0,'added':'2023-01-05'},
+                'settings':{'enable_system_hdr':false,'include_library_plugin_action':" + game.IncludeLibraryPluginAction.ToString().ToLowerInvariant() + @",'override_install_state':false}
+                }").Compact()));
+        }
+
+        [Test]
+        public void Launch_ShowsActionsRomsAndWhichScriptsAreSet_NeverTheirCode()
+        {
+            var emulator = new Emulator("RetroArch") { CustomProfiles = new ObservableCollection<CustomEmulatorProfile> { new CustomEmulatorProfile { Name = "SNES" } } };
+            playnite.Emulators.Add(emulator);
+            var profile = emulator.CustomProfiles[0];
+            var game = playnite.Game("G", g =>
+            {
+                g.Playtime = 3725;
+                g.PlayCount = 4;
+                g.LastActivity = new DateTime(2026, 12, 1, 21, 30, 5);
+                g.GameActions = new ObservableCollection<GameAction>
+                {
+                    new GameAction { Name = "Play", Type = GameActionType.File, Path = "{InstallDir}\\game.exe", Arguments = "-windowed", WorkingDir = "{InstallDir}", IsPlayAction = true },
+                    new GameAction { Name = "SNES", Type = GameActionType.Emulator, EmulatorId = emulator.Id, EmulatorProfileId = profile.Id, AdditionalArguments = "--fullscreen", IsPlayAction = true },
+                    new GameAction { Name = "Fix", Type = GameActionType.Script, Script = "Remove-Item C:\\secret" },
+                    new GameAction { Name = "Wiki", Type = GameActionType.URL, Path = "https://wiki" }
+                };
+                g.Roms = new ObservableCollection<GameRom> { new GameRom("Game (USA)", @"D:\Roms\game.sfc") };
+                g.PreScript = "Start-Process x";
+                g.UseGlobalPostScript = false;
+                g.EnableSystemHdr = true;
+            });
+
+            var details = tool.Run("{'ids':['" + game.Id + "']}")["games"][0];
+            Assert.That(details["play_history"].Compact(), Is.EqualTo(Json.Parse("{'playtime_seconds':3725,'play_count':4,'last_played':'2026-12-01T21:30:05'}").Compact()));
+            Assert.That((bool)details["settings"]["enable_system_hdr"], Is.True);
+            Assert.That(details["launch"].Compact(), Is.EqualTo(Json.Parse(@"{
+                'actions':[
+                    {'name':'Play','type':'file','play_action':true,'path':'{InstallDir}\\game.exe','arguments':'-windowed','working_directory':'{InstallDir}'},
+                    {'name':'SNES','type':'emulator','play_action':true,'emulator':'RetroArch','emulator_profile':'SNES','additional_arguments':'--fullscreen'},
+                    {'name':'Fix','type':'script'},
+                    {'name':'Wiki','type':'url','path':'https://wiki'}],
+                'roms':[{'name':'Game (USA)','path':'D:\\Roms\\game.sfc'}],
+                'scripts_set':['before_start'],
+                'global_scripts_skipped':['after_exit']}").Compact()));
+            Assert.That(details.ToString(), Does.Not.Contain("Remove-Item").And.Not.Contain("Start-Process"));
         }
 
         [Test]

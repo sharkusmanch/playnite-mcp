@@ -31,6 +31,9 @@ namespace PlayniteMcp
         /// <summary>Lets the game control tools install, uninstall and start games; they also need <see cref="AllowModifications"/>.</summary>
         public bool AllowGameControl { get; set; } = false;
 
+        /// <summary>Lets run_extension_action run other extensions' menu items; it also needs <see cref="AllowModifications"/>.</summary>
+        public bool AllowExtensionActions { get; set; } = false;
+
         /// <summary>Steam library install_game uses when none is given: a path or drive letter; empty means the one with the most free space.</summary>
         public string DefaultSteamLibrary { get; set; }
 
@@ -229,6 +232,7 @@ namespace PlayniteMcp
         public bool AllowRemoteFullAccess { get; set; } = false;
         public bool AllowModifications { get; set; } = false;
         public bool AllowGameControl { get; set; } = false;
+        public bool AllowExtensionActions { get; set; } = false;
         public string DefaultSteamLibrary { get; set; }
         public int MaxChangesPerHour { get; set; } = McpSettings.DefaultMaxChangesPerHour;
 

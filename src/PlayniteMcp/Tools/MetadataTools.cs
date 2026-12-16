@@ -83,7 +83,9 @@ namespace PlayniteMcp.Tools
             $"{MaxValues} names of at most {MaxValueLength} characters and replace the game's whole list; [] clears it, and " +
             "names that don't exist yet are created. name, sort_name, description and " +
             "links can only be set for one game per call, unless given per game in 'updates'. The previous values are recorded in the change journal in the " +
-            "same shape as these arguments. Use set_game_image for covers, backgrounds and icons, and add_tags/remove_tags for tags.";
+            "same shape as these arguments. Also play history (playtime_seconds, play_count, last_played, added), e.g. to carry " +
+            "playtime over to another copy of a game, and the game's settings (enable_system_hdr, include_library_plugin_action, " +
+            "override_install_state, installed). Use set_game_image for covers, backgrounds and icons, and add_tags/remove_tags for tags.";
 
         protected override IEnumerable<string> RequiredProperties => Enumerable.Empty<string>();
 
@@ -112,6 +114,20 @@ namespace PlayniteMcp.Tools
                         }
                     }
                 };
+
+                properties["playtime_seconds"] = Prop("integer",
+                    "Total playtime in seconds (get_game shows it exactly). A library update replaces it when Playnite's playtime import is " +
+                    "set to always and the store reports playtime for the game.");
+                properties["play_count"] = Prop("integer", "How many times the game was played.");
+                properties["last_played"] = NullableProp("string", "Last played, local time, as YYYY-MM-DD or YYYY-MM-DDTHH:MM[:SS], or null to clear.");
+                properties["added"] = NullableProp("string", "When the game was added to the library, local time, same format, or null to clear.");
+                properties["enable_system_hdr"] = Prop("boolean", "Turn on Windows HDR while the game runs (Playnite's per-game HDR option).");
+                properties["include_library_plugin_action"] = Prop("boolean",
+                    "Offer the library add-on's own play action (e.g. launching through Steam) besides the game's own actions.");
+                properties["override_install_state"] = Prop("boolean",
+                    "Keep library updates from changing the installed state and install folder; then set 'installed' yourself.");
+                properties["installed"] = Prop("boolean",
+                    "Whether Playnite shows the game as installed. A library update resets it for library games unless override_install_state is on.");
 
                 properties["updates"] = new JObject
                 {
@@ -180,6 +196,14 @@ namespace PlayniteMcp.Tools
                     case "links":
                         value[key] = new JArray((game.Links ?? new ObservableCollection<Link>()).Select(l => new JObject { ["name"] = l.Name, ["url"] = l.Url }));
                         break;
+                    case "playtime_seconds": value[key] = game.Playtime; break;
+                    case "play_count": value[key] = game.PlayCount; break;
+                    case "last_played": value[key] = FormatDateTime(game.LastActivity); break;
+                    case "added": value[key] = FormatDateTime(game.Added); break;
+                    case "enable_system_hdr": value[key] = game.EnableSystemHdr; break;
+                    case "include_library_plugin_action": value[key] = game.IncludeLibraryPluginAction; break;
+                    case "override_install_state": value[key] = game.OverrideInstallState; break;
+                    case "installed": value[key] = game.IsInstalled; break;
                     default:
                         var field = listFields.First(f => f.Key == key);
                         value[key] = new JArray((field.Get(game) ?? new List<Guid>()).Select(id => field.NameOf(Api.Database, id)).Where(n => n != null));
@@ -349,10 +373,81 @@ namespace PlayniteMcp.Tools
                         game.Links = new ObservableCollection<Link>(links.Select(l => new Link(l.Name, l.Url)));
                         return true;
                     };
+                case "playtime_seconds":
+                    var playtime = WholeNumber(args, key, long.MaxValue);
+                    return Set(g => g.Playtime, (g, v) => g.Playtime = v, (ulong)playtime);
+                case "play_count":
+                    var count = WholeNumber(args, key, long.MaxValue);
+                    return Set(g => g.PlayCount, (g, v) => g.PlayCount = v, (ulong)count);
+                case "last_played":
+                    var lastPlayed = ParseDateTime(args, key);
+                    return Set(g => g.LastActivity, (g, v) => g.LastActivity = v, lastPlayed);
+                case "added":
+                    var added = ParseDateTime(args, key);
+                    return Set(g => g.Added, (g, v) => g.Added = v, added);
+                case "enable_system_hdr":
+                    var hdr = Flag(args, key);
+                    return Set(g => g.EnableSystemHdr, (g, v) => g.EnableSystemHdr = v, hdr);
+                case "include_library_plugin_action":
+                    var include = Flag(args, key);
+                    return Set(g => g.IncludeLibraryPluginAction, (g, v) => g.IncludeLibraryPluginAction = v, include);
+                case "override_install_state":
+                    var overrideState = Flag(args, key);
+                    return Set(g => g.OverrideInstallState, (g, v) => g.OverrideInstallState = v, overrideState);
+                case "installed":
+                    var installed = Flag(args, key);
+                    return Set(g => g.IsInstalled, (g, v) => g.IsInstalled = v, installed);
                 default:
                     return ListChange(listFields.First(f => f.Key == key), args);
             }
         }
+
+        private static long WholeNumber(JObject args, string key, long max)
+        {
+            var token = args[key];
+            if (token.Type != JTokenType.Integer || (long)token < 0 || (long)token > max)
+            {
+                throw new McpToolException($"'{key}' must be a whole number of at least 0.");
+            }
+
+            return (long)token;
+        }
+
+        private static bool Flag(JObject args, string key)
+        {
+            if (args[key].Type != JTokenType.Boolean)
+            {
+                throw new McpToolException($"'{key}' must be true or false.");
+            }
+
+            return (bool)args[key];
+        }
+
+        private static readonly string[] dateTimeFormats = { "yyyy-MM-dd", "yyyy-MM-ddTHH:mm", "yyyy-MM-ddTHH:mm:ss", "yyyy-MM-ddTHH:mm:ss.FFFFFFF" };
+
+        /// <summary>A local date and time as Playnite stores LastActivity and Added; null clears.</summary>
+        private static DateTime? ParseDateTime(JObject args, string key)
+        {
+            var token = args[key];
+            if (token.Type == JTokenType.Null)
+            {
+                return null;
+            }
+
+            // Newtonsoft turns ISO-looking strings into dates when parsing; take them back as written.
+            var text = token.Type == JTokenType.Date ? ((DateTime)token).ToString("yyyy-MM-ddTHH:mm:ss.FFFFFFF", CultureInfo.InvariantCulture).TrimEnd('.')
+                : token.Type == JTokenType.String ? ((string)token).Trim() : null;
+            if (text == null || !DateTime.TryParseExact(text, dateTimeFormats, CultureInfo.InvariantCulture, DateTimeStyles.AssumeLocal, out var value)
+                || value.Year < 1970 || value > DateTime.Now.AddDays(1))
+            {
+                throw new McpToolException($"'{key}' must be a past date as YYYY-MM-DD or YYYY-MM-DDTHH:MM[:SS], or null.");
+            }
+
+            return DateTime.SpecifyKind(value, DateTimeKind.Local);
+        }
+
+        public static string FormatDateTime(DateTime? value) =>
+            value?.ToString(value.Value.TimeOfDay == TimeSpan.Zero ? "yyyy-MM-dd" : value.Value.Ticks % TimeSpan.TicksPerSecond == 0 ? "yyyy-MM-ddTHH:mm:ss" : "yyyy-MM-ddTHH:mm:ss.FFFFFFF", CultureInfo.InvariantCulture);
 
         private static Func<Game, bool> Set<T>(Func<Game, T> get, Action<Game, T> set, T value)
         {
