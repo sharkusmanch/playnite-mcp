@@ -42,8 +42,69 @@ namespace PlayniteMcp.Tests
             Assert.That(((JObject)schema["properties"]).Properties().Select(p => p.Name), Is.EquivalentTo(new[]
             {
                 "ids", "filter", "selection", "updates", "name", "sort_name", "description", "release_date", "community_score", "critic_score", "links",
-                "developers", "publishers", "genres", "categories", "features", "series", "platforms", "age_ratings", "regions"
+                "developers", "publishers", "genres", "categories", "features", "series", "platforms", "age_ratings", "regions",
+                "playtime_seconds", "play_count", "last_played", "added", "enable_system_hdr", "include_library_plugin_action",
+                "override_install_state", "installed"
             }));
+        }
+
+        [Test]
+        public void PlayHistory_IsSetExactly_AndJournaledForUndo()
+        {
+            var game = playnite.Game("Crimson", g => { g.Playtime = 100; g.PlayCount = 2; g.LastActivity = new DateTime(2026, 3, 1, 20, 15, 0); });
+            var tool = new UpdateGameMetadataTool(playnite.Api);
+            var result = tool.Run($"{{'ids':['{game.Id}'],'playtime_seconds':217805,'play_count':31,'last_played':'2026-12-01T21:30','added':'2025-01-02'}}");
+            Assert.That(result["updated"].Count(), Is.EqualTo(1));
+            Assert.That(game.Playtime, Is.EqualTo(217805UL));
+            Assert.That(game.PlayCount, Is.EqualTo(31UL));
+            Assert.That(game.LastActivity, Is.EqualTo(new DateTime(2026, 12, 1, 21, 30, 0)));
+            Assert.That(game.LastActivity.Value.Kind, Is.EqualTo(DateTimeKind.Local));
+            Assert.That(game.Added, Is.EqualTo(new DateTime(2025, 1, 2)));
+
+            // The same values again change nothing; clearing works with null.
+            Assert.That(tool.Run($"{{'ids':['{game.Id}'],'playtime_seconds':217805}}")["unchanged"].Count(), Is.EqualTo(1));
+            tool.Run($"{{'ids':['{game.Id}'],'last_played':null}}");
+            Assert.That(game.LastActivity, Is.Null);
+        }
+
+        [TestCase("'playtime_seconds':-1", "'playtime_seconds' must be a whole number of at least 0.")]
+        [TestCase("'playtime_seconds':1.5", "'playtime_seconds' must be a whole number of at least 0.")]
+        [TestCase("'play_count':'3'", "'play_count' must be a whole number of at least 0.")]
+        [TestCase("'last_played':'yesterday'", "'last_played' must be a past date as YYYY-MM-DD or YYYY-MM-DDTHH:MM[:SS], or null.")]
+        [TestCase("'added':'2999-01-01'", "'added' must be a past date as YYYY-MM-DD or YYYY-MM-DDTHH:MM[:SS], or null.")]
+        [TestCase("'enable_system_hdr':'yes'", "'enable_system_hdr' must be true or false.")]
+        public void PlayHistoryAndSettings_RefuseBadValues(string field, string message)
+        {
+            var game = playnite.Game("G");
+            Assert.That(() => new UpdateGameMetadataTool(playnite.Api).Run($"{{'ids':['{game.Id}'],{field}}}"),
+                Throws.TypeOf<PlayniteMcp.Mcp.McpToolException>().With.Message.EqualTo(message));
+        }
+
+        [Test]
+        public void Settings_AreSet_AndValueOfMatchesTheArguments()
+        {
+            var game = playnite.Game("G", g => { g.IncludeLibraryPluginAction = true; g.IsInstalled = true; });
+            var dir = new TempDir();
+            try
+            {
+                var gate = new WriteGate(new ChangeBudget(0), System.IO.Path.Combine(dir.Path, "changes.jsonl"));
+                new UpdateGameMetadataTool(playnite.Api, gate).Run(
+                    $"{{'ids':['{game.Id}'],'enable_system_hdr':true,'include_library_plugin_action':false,'override_install_state':true,'installed':false}}");
+                Assert.That((game.EnableSystemHdr, game.IncludeLibraryPluginAction, game.OverrideInstallState, game.IsInstalled), Is.EqualTo((true, false, true, false)));
+                var entry = JObject.Parse(System.IO.File.ReadAllLines(System.IO.Path.Combine(dir.Path, "changes.jsonl")).Single());
+                Assert.That(entry["before"].Compact(), Is.EqualTo(Json.Parse(
+                    "{'enable_system_hdr':false,'include_library_plugin_action':true,'override_install_state':false,'installed':true}").Compact()));
+
+                // Passing 'before' back undoes the change.
+                var undo = (JObject)entry["before"];
+                undo["ids"] = new JArray(game.Id.ToString());
+                new UpdateGameMetadataTool(playnite.Api, gate).Execute(undo);
+                Assert.That((game.EnableSystemHdr, game.IncludeLibraryPluginAction, game.OverrideInstallState, game.IsInstalled), Is.EqualTo((false, true, false, true)));
+            }
+            finally
+            {
+                dir.Dispose();
+            }
         }
 
         [Test]
