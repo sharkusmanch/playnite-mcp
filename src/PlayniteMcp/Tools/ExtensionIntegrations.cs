@@ -47,7 +47,7 @@ namespace PlayniteMcp.Tools
         public static readonly TimeSpan DefaultDiscoveryTimeout = TimeSpan.FromSeconds(10);
 
         /// <summary>Keywords an inputSchema may not have at its top level.</summary>
-        public static readonly string[] TopLevelCombinators = { "oneOf", "anyOf", "allOf" };
+        private static readonly string[] TopLevelCombinators = { "oneOf", "anyOf", "allOf" };
 
         public const string CombinatorReason =
             "'inputSchema' can't use oneOf/anyOf/allOf at the top level (Claude's API rejects such tools); " +

@@ -127,8 +127,8 @@ inputSchema = new
     type = "object",
     properties = new
     {
-        app = new { type = "integer", description = "Steam app id. Give this or playnite_id, not both." },
-        playnite_id = new { type = "string", description = "Playnite game id. Give this or app, not both." }
+        app = new { type = "integer", description = "Steam app id. Give exactly one of app or playnite_id." },
+        playnite_id = new { type = "string", description = "Playnite game id. Give exactly one of app or playnite_id." }
     }
 }
 
@@ -143,7 +143,7 @@ if ((args.app == null) == (args.playnite_id == null))
 
 ## 2. Install and check it
 
-1. Build your extension, install it in Playnite with Playnite MCP Server 1.2.0 or later, and restart Playnite. Integrations are found when the MCP server starts.
+1. Build your extension, install it in Playnite with Playnite MCP Server 1.2.1 or later (1.2.0 works too, but doesn't check the top-level `oneOf`/`anyOf`/`allOf` rule), and restart Playnite. Integrations are found when the MCP server starts.
 2. Ask your assistant to run `list_extension_integrations`, or call it directly. Your namespace appears under `integrations` with its tools. If it's under `skipped`, or a tool is under `skipped_tools`, the `reason` says what to fix; the same reasons are in Playnite's `extensions.log`.
 3. Call the read tool: *"Use hello_playtime for <game id>."*
 

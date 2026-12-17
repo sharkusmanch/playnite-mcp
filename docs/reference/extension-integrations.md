@@ -81,9 +81,9 @@ public string InvokeMcpTool(string tool, string argumentsJson);  // returns the 
 - **Field names are case-sensitive:** `inputSchema`, not `InputSchema`. Serializers that write .NET property names as they are (System.Text.Json by default) need a camel-case naming policy or explicit names.
 - **`inputSchema` rules.** The schema goes to clients as it is, and a schema a client refuses can break its whole tool list, not only your tool. So:
   - **`"type": "object"` at the top.** Checked: otherwise the tool is skipped.
-  - **No `oneOf`, `anyOf` or `allOf` at the top level.** Checked: otherwise the tool is skipped, because Claude's API rejects tools with these keywords at the top of their input schema. To accept one of several arguments ("exactly one of `app` or `playnite_id`"), make each property optional, state the rule in their descriptions, and enforce it in `InvokeMcpTool` with an `ArgumentException`; see the [how-to](../how-to/offer-tools-from-an-extension.md#exactly-one-of-two-arguments). The keywords are allowed inside properties, for example `"app": { "oneOf": [...] }`.
+  - **No `oneOf`, `anyOf` or `allOf` at the top level.** Checked from 1.2.1 (1.2.0 passed such schemas through): otherwise the tool is skipped, because Claude's API rejects tools with these keywords at the top of their input schema. To accept one of several arguments ("exactly one of `app` or `playnite_id`"), make each property optional, state the rule in their descriptions, and enforce it in `InvokeMcpTool` with an `ArgumentException`; see the [how-to](../how-to/offer-tools-from-an-extension.md#exactly-one-of-two-arguments). The keywords are allowed inside properties, for example `"app": { "oneOf": [...] }`.
   - **No `null` values.** Not checked: leave out properties whose value would be `null`, such as `"required": null` (System.Text.Json writes them unless told to ignore them).
-- Other fields, at any level, are ignored, so later versions can add optional fields without breaking contract 1.
+- Fields this page doesn't name, in the descriptor and in its tool entries, are ignored, so later versions can add optional fields without breaking contract 1.
 - The JSON must be a single value, nested at most 64 levels deep. Comments are ignored. Strings that look like dates stay strings.
 - A skipped tool doesn't affect the integration's other tools.
 
