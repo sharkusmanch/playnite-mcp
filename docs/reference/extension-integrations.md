@@ -139,7 +139,7 @@ public string InvokeMcpTool(string tool, string argumentsJson);  // returns the 
 
 For tools with `access: "write"`:
 
-- **Before the call:** refused (your method isn't called) when the server is restarting ("settings were saved") or when the hourly change limit (*Most game changes per hour*) has no change left. Both are checked when the call arrives and again when its turn comes, after any earlier call to your extension has finished.
+- **Before the call:** refused (your method isn't called) when the server is restarting ("settings were saved") or when the hourly change limit (*Most changes per hour*) has no change left. Both are checked when the call arrives and again when its turn comes, after any earlier call to your extension has finished.
 - **Counted:** each write call that **returns normally** counts as **one change** against the hourly limit, whatever it changed. The change is reserved when your method is called, so concurrent calls can't overspend the limit, and given back if it throws. Playnite MCP can't tell a dry run from a real change, so a write tool with a `dry_run` option counts its dry runs too; offer previews as a read tool if that matters.
 - **Journaled:** each write call that returns normally (also with `null` or invalid JSON, and also after its timeout) adds one line to [`changes.jsonl`](files.md#changesjsonl):
 

@@ -41,7 +41,7 @@ Requires a current Playnite 10 release (SDK 6.18 or newer).
 
 ## Getting started
 
-Open **Playnite > Add-ons > Extensions settings > Generic > Playnite MCP Server**. The settings page shows the server status and ready-to-copy configuration for each client. For Claude Code it's one command:
+Open **Playnite > Add-ons > Extensions settings > Generic > Playnite MCP Server**. Its tabs show the server status (**Server**), your tokens (**Access**), what assistants may change (**Permissions**) and ready-to-copy configuration for each client (**Connect a client**). For Claude Code it's one command:
 
 ```sh
 claude mcp add --transport http --scope user playnite http://127.0.0.1:39821/mcp --header "Authorization: Bearer YOUR_TOKEN"

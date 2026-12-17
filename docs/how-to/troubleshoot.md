@@ -1,10 +1,10 @@
 # How to troubleshoot
 
-Start with the status line at the top of the settings page, and the log: `%APPDATA%\Playnite\extensions.log`, lines starting with `PlayniteMcp`.
+Start with the status line on the settings page's **Server** tab, and the log: `%APPDATA%\Playnite\extensions.log`, lines starting with `PlayniteMcp`.
 
 ## The server doesn't start
 
-Playnite shows a notification, and the settings page shows the error.
+Playnite shows a notification, and the **Server** tab shows the error.
 - **Port already in use:** another program uses the port. Choose another **Port** and update your clients.
 - **127.0.0.1 refused (access denied):** the port has a URL reservation, so `127.0.0.1` needs one too. Run the command the status names in an administrator terminal, then restart Playnite. See [Reach the server from other machines](reach-from-other-machines.md).
 

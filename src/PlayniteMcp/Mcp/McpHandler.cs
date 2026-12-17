@@ -17,11 +17,11 @@ namespace PlayniteMcp.Mcp
 
         public const string WritesDisabledMessage =
             "Modifications are disabled. Ask the user to enable \"Allow modifications\" in Playnite: " +
-            "Add-ons > Extensions settings > Generic > Playnite MCP Server, then save. No changes were made.";
+            "Add-ons > Extensions settings > Generic > Playnite MCP Server, Permissions tab, then save. No changes were made.";
 
         public const string ReadOnlyAccessMessage =
             "This connection uses the read-only access token, so it cannot change the library. " +
-            "Use the full-access token from the Playnite MCP Server settings to make changes. No changes were made.";
+            "Use the full-access token from the Playnite MCP Server settings (Access tab) to make changes. No changes were made.";
 
         private const string ReadOnlyAccessNote = "[Disabled: this connection uses the read-only access token.] ";
 
@@ -30,11 +30,11 @@ namespace PlayniteMcp.Mcp
 
         public const string GameControlDisabledMessage =
             "Game control is disabled. Ask the user to enable \"Allow game control\" in Playnite: " +
-            "Add-ons > Extensions settings > Generic > Playnite MCP Server, then save. Nothing was installed, uninstalled or started.";
+            "Add-ons > Extensions settings > Generic > Playnite MCP Server, Permissions tab, then save. Nothing was installed, uninstalled or started.";
 
         public const string GameControlAndWritesDisabledMessage =
             "Game control is disabled. Ask the user to enable both \"Allow modifications\" and \"Allow game control\" in Playnite: " +
-            "Add-ons > Extensions settings > Generic > Playnite MCP Server, then save. Nothing was installed, uninstalled or started.";
+            "Add-ons > Extensions settings > Generic > Playnite MCP Server, Permissions tab, then save. Nothing was installed, uninstalled or started.";
 
         private const string GameControlDisabledNote =
             "[Disabled: requires \"Allow game control\" in the Playnite MCP Server extension settings.] ";
@@ -44,11 +44,11 @@ namespace PlayniteMcp.Mcp
 
         public const string ExtensionActionsDisabledMessage =
             "Extension actions are disabled. Ask the user to enable \"Allow extension actions\" in Playnite: " +
-            "Add-ons > Extensions settings > Generic > Playnite MCP Server, then save. Nothing was run.";
+            "Add-ons > Extensions settings > Generic > Playnite MCP Server, Permissions tab, then save. Nothing was run.";
 
         public const string ExtensionActionsAndWritesDisabledMessage =
             "Extension actions are disabled. Ask the user to enable both \"Allow modifications\" and \"Allow extension actions\" in Playnite: " +
-            "Add-ons > Extensions settings > Generic > Playnite MCP Server, then save. Nothing was run.";
+            "Add-ons > Extensions settings > Generic > Playnite MCP Server, Permissions tab, then save. Nothing was run.";
 
         private const string ExtensionActionsDisabledNote =
             "[Disabled: requires \"Allow extension actions\" in the Playnite MCP Server extension settings.] ";
@@ -58,11 +58,11 @@ namespace PlayniteMcp.Mcp
 
         public const string IntegrationsDisabledMessage =
             "Extension integrations are disabled. Ask the user to enable \"Allow extension integrations\" in Playnite: " +
-            "Add-ons > Extensions settings > Generic > Playnite MCP Server, then save. Nothing was run.";
+            "Add-ons > Extensions settings > Generic > Playnite MCP Server, Permissions tab, then save. Nothing was run.";
 
         public const string IntegrationsAndWritesDisabledMessage =
             "Extension integrations are disabled. Ask the user to enable both \"Allow modifications\" and \"Allow extension integrations\" in Playnite: " +
-            "Add-ons > Extensions settings > Generic > Playnite MCP Server, then save. Nothing was run.";
+            "Add-ons > Extensions settings > Generic > Playnite MCP Server, Permissions tab, then save. Nothing was run.";
 
         private const string IntegrationsDisabledNote =
             "[Disabled: requires \"Allow extension integrations\" in the Playnite MCP Server extension settings.] ";

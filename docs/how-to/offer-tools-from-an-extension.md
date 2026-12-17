@@ -124,12 +124,12 @@ Points to keep:
 
 ## 3. Let assistants use the write tools
 
-Write tools stay disabled until the user allows them, in **Add-ons > Extensions settings > Generic > Playnite MCP Server**:
+Write tools stay disabled until the user allows them, in **Add-ons > Extensions settings > Generic > Playnite MCP Server**, **Permissions** tab:
 
 - **Allow modifications**, and
 - **Allow extension integrations**.
 
-The client also needs the full-access token. Until then, the write tools are listed with a `[Disabled: ...]` note, and calls are refused without reaching your extension. Each successful write call counts as one change against *Most game changes per hour*.
+The client also needs the full-access token. Until then, the write tools are listed with a `[Disabled: ...]` note, and calls are refused without reaching your extension. Each successful write call counts as one change against *Most changes per hour*.
 
 ## Updating the contract
 

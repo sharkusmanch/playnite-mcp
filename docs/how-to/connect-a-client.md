@@ -1,12 +1,12 @@
 # How to connect a client
 
-Every client needs the server's URL and a token. Both are on the settings page: open **Playnite > Add-ons > Extensions settings > Generic > Playnite MCP Server**. The page shows ready-to-copy configuration for each client below, with your port and full-access token filled in.
+Every client needs the server's URL and a token. Both are in the settings: open **Playnite > Add-ons > Extensions settings > Generic > Playnite MCP Server**, **Connect a client** tab. It shows ready-to-copy configuration for each client below, with your port and full-access token filled in.
 
 Give a client that only needs to read the **read-only token** instead; see the [security model](../explanation/security-model.md).
 
 ## Claude Code
 
-Copy the command from the settings page and run it:
+Copy the command from the **Connect a client** tab and run it:
 
 ```sh
 claude mcp add --transport http --scope user playnite http://127.0.0.1:39821/mcp --header "Authorization: Bearer YOUR_TOKEN"
@@ -19,7 +19,7 @@ claude mcp add --transport http --scope user playnite http://127.0.0.1:39821/mcp
 Claude Desktop starts local servers as processes, so it connects through the [`mcp-remote`](https://www.npmjs.com/package/mcp-remote) bridge, which needs [Node.js](https://nodejs.org) 18 or newer.
 
 1. Open **Settings > Developer > Edit Config**.
-2. Add the snippet from the settings page to `claude_desktop_config.json`:
+2. Add the snippet from the **Connect a client** tab to `claude_desktop_config.json`:
 
    ```json
    {
