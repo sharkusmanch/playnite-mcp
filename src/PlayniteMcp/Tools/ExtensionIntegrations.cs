@@ -171,7 +171,7 @@ namespace PlayniteMcp.Tools
         private Found Discover(List<Plugin> list, HashSet<string> reserved)
         {
             // Every extension is asked at once, so one that hangs costs the discovery timeout once, not once per extension.
-            var candidates = list.Select(Probe).Where(c => c != null).ToList();
+            var candidates = list.Select(SafeProbe).Where(c => c != null).ToList();
             var deadline = Stopwatch.StartNew();
             foreach (var candidate in candidates.Where(c => c.Descriptor != null))
             {
@@ -233,6 +233,25 @@ namespace PlayniteMcp.Tools
             return found;
         }
 
+        /// <summary>One extension that can't be inspected (a parameter type from a missing assembly) must not stop the others.</summary>
+        private Candidate SafeProbe(Plugin plugin)
+        {
+            try
+            {
+                return Probe(plugin);
+            }
+            catch (Exception e)
+            {
+                logger.Warn(e, $"MCP could not inspect plugin {plugin.Id} for an integration.");
+                return new Candidate
+                {
+                    Plugin = plugin,
+                    Who = Tuple.Create(plugin.Id.ToString(), plugin.GetType().Name),
+                    Reason = "could not be inspected: " + e.Message
+                };
+            }
+        }
+
         /// <summary>
         /// Null for an extension without the contract's methods. Otherwise starts asking for its descriptor, or gives the
         /// reason it is skipped.
@@ -282,18 +301,20 @@ namespace PlayniteMcp.Tools
             else
             {
                 // A descriptor call still running from an earlier start (it hung) is waited for again, not repeated.
+                // Lazy, so two starts racing here still call the extension once.
                 candidate.Descriptor = descriptors.AddOrUpdate(plugin.Id,
                     _ => AskForDescriptor(get, plugin),
-                    (_, earlier) => earlier.IsCompleted ? AskForDescriptor(get, plugin) : earlier);
+                    (_, earlier) => earlier.IsValueCreated && earlier.Value.IsCompleted ? AskForDescriptor(get, plugin) : earlier).Value;
             }
 
             return candidate;
         }
 
-        private static readonly ConcurrentDictionary<Guid, Task<string>> descriptors = new ConcurrentDictionary<Guid, Task<string>>();
+        private static readonly ConcurrentDictionary<Guid, Lazy<Task<string>>> descriptors = new ConcurrentDictionary<Guid, Lazy<Task<string>>>();
 
-        private static Task<string> AskForDescriptor(MethodInfo get, Plugin plugin) =>
-            Task.Factory.StartNew(() => (string)get.Invoke(plugin, null), CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+        private static Lazy<Task<string>> AskForDescriptor(MethodInfo get, Plugin plugin) =>
+            new Lazy<Task<string>>(() => Task.Factory.StartNew(() => (string)get.Invoke(plugin, null), CancellationToken.None,
+                TaskCreationOptions.LongRunning, TaskScheduler.Default));
 
         /// <summary>The integration a candidate's descriptor describes, or null with the reason it is skipped.</summary>
         private Integration Read(Candidate candidate, HashSet<string> reserved, Dictionary<string, Integration> taken, out string reason)
