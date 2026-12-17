@@ -4,7 +4,7 @@ Your Playnite extension can give AI assistants its own tools through Playnite MC
 
 ## 1. Add the two methods
 
-This example offers a read tool, `hello_playtime`, and a write tool, `hello_favorite`. It uses the Playnite SDK's own JSON helpers (`Playnite.SDK.Data.Serialization`), so it needs no other library; any JSON library works.
+This example offers a read tool, `hello_playtime`, and a write tool, `hello_favorite`. It uses the Playnite SDK's own JSON helpers (`Playnite.SDK.Data.Serialization`, Newtonsoft.Json underneath), so it needs no other library. Any JSON library works if it loads inside Playnite. A library whose dependencies fail to load shows up as `GetMcpIntegration threw System.IO.FileLoadException` in `list_extension_integrations`. With System.Text.Json, use camel-case property names (`JsonNamingPolicy.CamelCase`) and leave out null values.
 
 ```csharp
 using System;
@@ -61,7 +61,17 @@ public class HelloPlugin : GenericPlugin
     // Called on a background thread, one call at a time.
     public string InvokeMcpTool(string tool, string argumentsJson)
     {
-        var args = Serialization.FromJson<GameArgs>(argumentsJson);
+        GameArgs args;
+        try
+        {
+            args = Serialization.FromJson<GameArgs>(argumentsJson);
+        }
+        catch (Exception e)
+        {
+            // A parse error would reach the client as just its type: turn it into a refusal with a message.
+            throw new ArgumentException("The arguments don't match the tool's schema: " + e.Message);
+        }
+
         if (args?.id == null || !Guid.TryParse(args.id, out var id))
         {
             throw new ArgumentException("'id' must be a game id from search_games. Nothing was changed.");
@@ -101,7 +111,7 @@ Points to keep:
 - **Names:** the namespace (`hello`) and each tool `name` are lowercase letters, digits and underscores, starting with a letter. Clients see `hello_playtime` and `hello_favorite`; your method receives `playtime` and `favorite`. Pick a namespace that is clearly yours: a name another extension or a built-in tool already uses is skipped.
 - **`access`:** `write` for anything that changes something, `read` only for tools that never do. Read tools are open to read-only clients.
 - **Validate the arguments yourself.** Playnite MCP passes them on as they came, unchecked against your schema.
-- **Refuse with `ArgumentException` or `InvalidOperationException`.** The client sees the message as a tool error. Any other exception shows only its type, so don't let a refusal surface as a `NullReferenceException`.
+- **Refuse with `ArgumentException` or `InvalidOperationException`.** The client sees the message as a tool error. Any other exception shows only its type, so don't let a refusal surface as a `NullReferenceException` or a JSON library's parse exception: catch those around argument parsing, as above.
 - **Threads:** `InvokeMcpTool` runs on a background thread, never Playnite's UI thread. Use `PlayniteApi.MainView.UIDispatcher` for UI work and database changes, as above.
 - **Answer within 60 seconds.** Longer calls are reported to the client as timed out, though your method keeps running. Calls to your extension never overlap, so a slow call also delays the next one.
 - **Return what changed** from a write tool, old and new values: the result goes into Playnite MCP's change journal (up to 8 KB), the only record of the change there.

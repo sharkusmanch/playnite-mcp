@@ -25,14 +25,15 @@ public string InvokeMcpTool(string tool, string argumentsJson);  // returns the 
 
 - Both must be **public instance** methods, with exactly these names (case-sensitive), parameter types and `string` return type. Inherited public methods count. Static methods don't.
 - An extension with **neither** method is ignored silently.
-- An extension with only one of them, or with a method of that name but another signature, is [skipped](#skip-reasons) with the reason.
+- An extension with only one of them, or whose methods of that name all have another signature, is [skipped](#skip-reasons) with the reason. Other overloads of the same name are ignored.
 - No interface, attribute or assembly reference is needed. Your extension doesn't have to know whether Playnite MCP is installed.
 
 ## Discovery
 
 - Playnite MCP asks every extension for its descriptor **each time its server starts**: once Playnite has started and loaded every extension (`OnApplicationStarted`), and again when the user saves Playnite MCP's settings. Integrations don't change while the server runs, so `tools/list` declares `listChanged: false`. After installing or updating your extension, restart Playnite.
 - `GetMcpIntegration` is called on a **background thread**, never Playnite's UI thread, and must return within **10 seconds**. Every extension is asked at the same time, so the 10 seconds apply to all of them together. Make it return a constant: build the descriptor without I/O.
-- A `GetMcpIntegration` call that hasn't returned by the next server start isn't repeated: that start waits for the same call again.
+- A descriptor that arrives after the 10 seconds is not used: the extension stays skipped until the next server start. A `GetMcpIntegration` call that still hasn't returned by then isn't repeated: that start waits for the same call again.
+- **Ordering with your own plugin:** Playnite doesn't order extensions' `OnApplicationStarted`, so `GetMcpIntegration`, and even `InvokeMcpTool`, can be called before or while your own `OnApplicationStarted` runs. Don't depend on it having finished: initialise what the calls need in your constructor or lazily.
 - Discovery runs in the background, so it never delays Playnite's start. The first MCP request that needs the tool list waits for it.
 - Extensions are processed in the order Playnite lists them. When two integrations clash (same namespace, or the same full tool name), the one processed first wins.
 - An extension whose descriptor is unusable is skipped, not fatal: the server and every other integration keep working. Skips are written to Playnite's `extensions.log` and returned by the `list_extension_integrations` tool.
@@ -77,6 +78,8 @@ public string InvokeMcpTool(string tool, string argumentsJson);  // returns the 
 | `tools[].access` | yes | Exactly `"read"` or `"write"` (lowercase). | Tool skipped (unknown or missing access). |
 | `tools[].inputSchema` | yes | JSON Schema object whose `type` is `"object"`. Passed to clients unchanged. | Tool skipped. |
 
+- **Field names are case-sensitive:** `inputSchema`, not `InputSchema`. Serializers that write .NET property names as they are (System.Text.Json by default) need a camel-case naming policy or explicit names.
+- `inputSchema` goes to clients as it is, and a schema a client can't read may break its whole tool list, not only your tool. Leave out properties whose value would be `null` (System.Text.Json writes them unless told to ignore them).
 - Other fields, at any level, are ignored, so later versions can add optional fields without breaking contract 1.
 - The JSON must be a single value, nested at most 64 levels deep. Comments are ignored. Strings that look like dates stay strings.
 - A skipped tool doesn't affect the integration's other tools.
@@ -105,10 +108,12 @@ public string InvokeMcpTool(string tool, string argumentsJson);  // returns the 
 - **`tool`:** the tool's `name` from your descriptor.
 - **`argumentsJson`:** the MCP call's `arguments` object as compact JSON text, for example `{"app":1091500,"values":{"Width":"2560"}}`. Never null: a call without arguments (or with `null`) gets `{}`. A call whose `arguments` isn't an object is refused by the server before it reaches you.
 - **No validation:** Playnite MCP doesn't check the arguments against your `inputSchema`, and passes unknown properties through. Validate them yourself, and refuse bad ones with an `ArgumentException` (see [errors](#results-and-errors)).
-- Strings arrive as sent, including ones that look like dates. Numbers are written in their shortest form (`1.50` arrives as `1.5`).
+- Strings arrive as sent, including ones that look like dates. Integers arrive as integers (`1091500`). Any number with a fraction or an exponent arrives as Newtonsoft.Json writes a double: `1.50` arrives as `1.5`, `2.0` as `2.0`, `1e3` as `1000.0`. If you expect an integer, accept a number such as `2.0` too, or refuse it with an `ArgumentException`.
 - **Thread:** a background thread, never Playnite's UI thread, so a slow call never freezes Playnite. If you need the UI thread (dialogs, some Playnite APIs), use `PlayniteApi.MainView.UIDispatcher.Invoke(...)` yourself. Each call gets a thread of its own.
-- **One call at a time per extension:** Playnite MCP never calls your `InvokeMcpTool` while an earlier call to it is still running, read or write, also across server restarts. Different extensions are called independently. A call waits up to 60 seconds for the earlier one to finish; after that it's refused as busy, without reaching you.
-- **Timeout: 60 seconds** per call, from when your method is called. After that, the client gets a tool error. Your method is not interrupted: it keeps running, and the next call waits for it. A write call that then returns normally is still journaled and counted (see below).
+- Threads are background MTA threads, not STA: anything that needs STA (clipboard, some COM objects) belongs on the UI thread.
+- **One call at a time per extension:** Playnite MCP never calls your `InvokeMcpTool` while an earlier call to it is still running, read or write, also across server restarts. This doesn't cover the rest of your extension: your own UI and event handlers run at the same time as calls, and after a settings save `GetMcpIntegration` can run while a call from before is still going. Different extensions are called independently. A call waits up to 60 seconds for the earlier one to finish; after that it's refused as busy, without reaching you.
+- **Timeout: 60 seconds** per call, from when your method is called. After that, the client gets a tool error. Your method is not interrupted: it keeps running, and the next call waits for it. A write call that then returns normally is still journaled and counted (see below). With the wait for an earlier call, a client may wait up to about 120 seconds for an answer; MCP clients have their own request timeouts, so keep calls short.
+- **Playnite exiting:** calls still running when Playnite exits are not waited for, and their threads end with the process. A call can also overlap your `OnApplicationStopped`. Write files so that an interrupted write leaves the old file intact (write a temporary file, then replace). During shutdown `UIDispatcher.Invoke` may not run what you pass it: check that a change happened before reporting it.
 
 ## Results and errors
 
@@ -117,13 +122,14 @@ public string InvokeMcpTool(string tool, string argumentsJson);  // returns the 
 | returns JSON text (any JSON value) | That JSON, written compactly, as the result's only text content, with `isError: false`. |
 | returns `null` | A tool error: "The *title* extension returned no result." |
 | returns text that isn't valid JSON | A tool error: "The *title* extension returned a result that is not valid JSON." |
-| returns more than 1,048,576 characters | A tool error saying the result is too long. |
+| returns more than 1,048,576 characters (UTF-16 `char`s of your string) | A tool error saying the result is too long. |
 | throws `ArgumentException` or `InvalidOperationException`, or a subclass (`ArgumentNullException`, `ArgumentOutOfRangeException`, `ObjectDisposedException`, ...) | A tool error whose text is the exception's `Message`. |
 | throws any other exception | A tool error: "The *title* extension failed with *Full.Type.Name*. Playnite's extensions.log has the details." The message isn't shown; Playnite MCP logs the exception. |
 | doesn't return within the timeout | A tool error: "The *title* extension did not answer within 60 seconds. It may still finish..." |
 
 - **Compact JSON:** the result is parsed and written again without whitespace. Strings, including ones that look like dates, are unchanged. Numbers are written in their shortest form (`1.50` becomes `1.5`). Comments are dropped, and single quotes or unquoted property names, which Newtonsoft.Json accepts, become standard JSON. `NaN`, `Infinity`, `undefined` and constructors such as `new Date(1)` make the result invalid.
 - Exceptions wrapped in `TargetInvocationException` or `AggregateException` are unwrapped first, so a refusal thrown through reflection or a task still shows its message.
+- **Exceptions from libraries:** JSON libraries throw their own types for malformed input (`JsonException`, `JsonReaderException`, `FormatException`, `InvalidCastException`), which the client sees only as "failed with ...". Catch them around argument parsing and throw an `ArgumentException` with a useful message. The reverse happens too: a framework `ArgumentException` or `InvalidOperationException` from deep in your code (an invalid path, a duplicate key, a WPF call from the wrong thread) reaches the model as if it were a deliberate refusal.
 - Use `ArgumentException` for bad input and `InvalidOperationException` for a refusal in the current state ("the game is running"). Write messages for the AI assistant: say what was wrong and that nothing was changed. `ArgumentNullException` and `ArgumentOutOfRangeException` append `Parameter name: ...` to their message, so prefer a plain `ArgumentException` for text you want shown as written.
 - Playnite MCP logs every exception your method throws in `extensions.log`, refusals as warnings, so a framework error of one of these types (such as WPF's "The calling thread cannot access this object") can be told apart from a deliberate refusal.
 - To return details with an error, either put them in the exception's message, or return a normal JSON result with your own error fields (it then isn't marked `isError`).
@@ -147,7 +153,7 @@ For tools with `access: "write"`:
 | `extension` | Your extension's name (from `extension.yaml`). |
 | `integration` | Your namespace. |
 | `arguments` | The arguments as passed to you. |
-| `result` | Your result as JSON, when it's at most 8 KB; `null` when you returned null. |
+| `result` | Your result as JSON, when your string is at most 8,192 characters; `null` when you returned null. Indentation and `\uXXXX` escapes count, so return compact JSON. |
 | `result_omitted` | Instead of `result` when it's longer: its length, such as `"20480 characters"`. |
 | `result_invalid` | Instead of `result` when it wasn't valid JSON: the text. |
 | `after_timeout` | `true` when the call returned after the client had been told it timed out. |
@@ -197,6 +203,8 @@ The journal can't undo an integration's change. Playnite MCP doesn't know what y
 | `the descriptor has no 'namespace' string.` / `namespace '...' must match ^[a-z][a-z0-9_]{1,30}$.` | |
 | `namespace '...' is already used by <extension>.` | An earlier extension has it. |
 | `the descriptor has no 'tools' array.` | |
+| `could not be inspected: ...` | Reflection on the plugin failed, for example a parameter type from an assembly that can't load. |
+| `could not be read: ...` | Reading the descriptor failed unexpectedly. |
 
 **One tool** (in the integration's `skipped_tools`; `tool` is its name, or `#n` for its position when it has none):
 
