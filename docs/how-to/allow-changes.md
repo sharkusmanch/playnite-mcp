@@ -10,11 +10,11 @@ By default, assistants can only read your library. To let them make changes:
 
 Only the **full-access token** can make changes. A client using the read-only token keeps reading only, whatever this setting says.
 
-## Allow installing, uninstalling and starting games
+## Allow installing, uninstalling, starting and adding games
 
 These act on the PC rather than the library, so they need a second setting on top of *Allow modifications*, on the same **Permissions** tab:
 
-1. Tick **Allow game control (install, uninstall, start)**.
+1. Tick **Allow game control (install, uninstall, start, add)**.
 2. Optionally, set a **Default Steam library**; see [Install and uninstall games](install-games.md).
 3. Click **Save** and reconnect your client.
 

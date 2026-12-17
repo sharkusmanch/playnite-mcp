@@ -114,24 +114,60 @@ namespace PlayniteMcp.Tests
                 Is.EqualTo(new[] { "Server", "Access", "Permissions", "Connect a client" })));
         }
 
+        /// <summary>View-model properties the view doesn't show: the endpoint is only used to build the snippets.</summary>
+        private static readonly string[] NotShown = { nameof(McpSettingsViewModel.Endpoint) };
+
         [Test]
-        public void EveryBinding_Resolves()
+        public void EveryBinding_ResolvesAgainstTheViewModel()
         {
             OnView((view, model) =>
             {
                 // The remote panel only shows with another address; its bindings must resolve too.
                 model.ListenAddress = "127.0.0.1, 100.64.0.1";
-                var found = new List<BindingExpression>();
-                foreach (var header in Tabs(view).Items.Cast<TabItem>().Select(t => (string)t.Header).ToList())
+                var bound = new HashSet<string>();
+                var broken = new List<string>();
+                foreach (var tab in Tabs(view).Items.Cast<TabItem>().ToList())
                 {
-                    Select(view, header);
-                    found.AddRange(Descendants(view).SelectMany(Bindings));
+                    Select(view, (string)tab.Header);
+                    foreach (var b in Descendants(tab).SelectMany(Bindings))
+                    {
+                        if (b.ParentBinding.ElementName != null)
+                        {
+                            continue; // a label's target, checked below
+                        }
+
+                        bound.Add(b.ParentBinding.Path?.Path);
+                        if (b.Status != BindingStatus.Active || !ReferenceEquals(b.DataItem, model))
+                        {
+                            broken.Add($"{tab.Header}: {b.Target.GetType().Name}.{b.TargetProperty.Name} -> {b.ParentBinding.Path?.Path} ({b.Status})");
+                        }
+                    }
                 }
 
-                var broken = found.Where(b => b.Status == BindingStatus.PathError)
-                    .Select(b => $"{b.Target.GetType().Name}.{b.TargetProperty.Name} -> {b.ParentBinding.Path?.Path}").Distinct().ToList();
                 Assert.That(broken, Is.Empty);
-                Assert.That(found.Select(b => b.ParentBinding.Path?.Path).Distinct().Count(), Is.GreaterThan(25));
+                var expected = typeof(McpSettingsViewModel).GetProperties(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)
+                    .Select(p => p.Name).Except(NotShown);
+                Assert.That(bound, Is.EquivalentTo(expected), "every view-model property is shown, and nothing else is bound");
+            });
+        }
+
+        [Test]
+        public void EveryLabel_PointsAtItsControl()
+        {
+            OnView((view, _) =>
+            {
+                var untargeted = new List<object>();
+                var count = 0;
+                foreach (var tab in Tabs(view).Items.Cast<TabItem>().ToList())
+                {
+                    Select(view, (string)tab.Header);
+                    var labels = Descendants(tab).OfType<Label>().ToList();
+                    count += labels.Count;
+                    untargeted.AddRange(labels.Where(l => l.Target == null).Select(l => l.Content));
+                }
+
+                Assert.That(count, Is.GreaterThanOrEqualTo(6));
+                Assert.That(untargeted, Is.Empty, "a label without a target has a dead access key");
             });
         }
 

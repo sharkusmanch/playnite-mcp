@@ -38,7 +38,8 @@
 
 - [ ] **Step 1: Write failing tests** in `SettingsViewTests` (on `UiThread.Dispatcher`, view sized with `Measure`/`Arrange` 800x700, `DataContext` = the plugin's view model):
   - `Tabs_AreTheFourCategories`: the `TabControl`'s headers are `["Server","Access","Permissions","Connect a client"]`.
-  - `EveryBinding_Resolves`: selecting each tab in turn and updating layout, every `BindingExpression` found by walking the logical tree has `Status != BindingStatus.PathError`; more than 25 bindings found in total.
+  - `EveryBinding_ResolvesAgainstTheViewModel`: selecting each tab in turn and updating layout, every non-`ElementName` `BindingExpression` in that tab is `Active` with the view model as its `DataItem`, and the bound paths are exactly the view model's declared public properties except `Endpoint`.
+  - `EveryLabel_PointsAtItsControl`: every `Label` has a `Target`, so its access key works.
   - `DependentPermissions_AreDisabledWhileModificationsAreOff`: on the Permissions tab, the controls bound to `AllowGameControl`, `AllowExtensionActions`, `AllowExtensionIntegrations`, `MaxChangesPerHour`, `DefaultSteamLibrary` have `IsEnabled == false` with `AllowModifications = false`; with it true, all but `DefaultSteamLibrary` are enabled; with `AllowGameControl = true` too, `DefaultSteamLibrary` is enabled; `AllowGameControl` keeps its value when modifications go off.
 - [ ] **Step 2: Build; tests fail on CI against the current view** (no `TabControl`).
 - [ ] **Step 3: Rewrite the XAML** per the spec: `TabControl`, a `ScrollViewer` per tab, the Permissions sub-settings in a `StackPanel` indented 24 px with `IsEnabled="{Binding AllowModifications}"`, the Steam library row with `IsEnabled="{Binding AllowGameControl}"`, help text one or two sentences, detail in `ToolTip`.

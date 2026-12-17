@@ -4,20 +4,21 @@
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
              mc:Ignorable="d" d:DesignWidth="600" d:DesignHeight="500">
+    <!--
+        Text, labels and controls use Playnite's theme styles: only layout properties are set here, inline. A keyed TextBlock
+        style would replace the theme's own, so the only style is for the panels that depend on another setting.
+        Help text sits under its control and is always visible: no information lives only in a tooltip.
+    -->
     <UserControl.Resources>
         <BooleanToVisibilityConverter x:Key="Visible" />
-        <!-- Only layout is styled here, so Playnite themes keep their own colours and fonts. -->
-        <Style x:Key="Help" TargetType="TextBlock">
-            <Setter Property="TextWrapping" Value="Wrap" />
-            <Setter Property="Opacity" Value="0.75" />
-            <Setter Property="Margin" Value="0,4,0,0" />
-        </Style>
-        <Style x:Key="Heading" TargetType="TextBlock">
-            <Setter Property="FontWeight" Value="Bold" />
-            <Setter Property="Margin" Value="0,20,0,6" />
-        </Style>
-        <Style x:Key="Page" TargetType="StackPanel">
-            <Setter Property="Margin" Value="10,10,20,20" />
+        <!-- Settings that need another one: indented, and dimmed as a whole (help text included) while it is off. -->
+        <Style x:Key="Dependent" TargetType="StackPanel">
+            <Setter Property="Margin" Value="24,12,0,0" />
+            <Style.Triggers>
+                <Trigger Property="IsEnabled" Value="False">
+                    <Setter Property="Opacity" Value="0.5" />
+                </Trigger>
+            </Style.Triggers>
         </Style>
     </UserControl.Resources>
 
@@ -25,18 +26,18 @@
         <!-- Server: whether it runs, and on which port. -->
         <TabItem Header="Server">
             <ScrollViewer VerticalScrollBarVisibility="Auto">
-                <StackPanel Style="{StaticResource Page}">
-                    <CheckBox Content="Enable MCP server" IsChecked="{Binding Enabled}" />
-                    <TextBlock Style="{StaticResource Help}" Text="{Binding Status}" />
+                <StackPanel Margin="10,10,20,20">
+                    <CheckBox Content="_Enable MCP server" IsChecked="{Binding Enabled}" />
+                    <TextBlock Margin="0,6,0,0" TextWrapping="Wrap" Text="{Binding Status}" />
 
                     <StackPanel Orientation="Horizontal" Margin="0,20,0,0">
-                        <TextBlock Text="Port:" VerticalAlignment="Center" Margin="0,0,10,0" />
-                        <TextBox Width="100" Text="{Binding Port, UpdateSourceTrigger=PropertyChanged}" />
+                        <Label Content="_Port:" Target="{Binding ElementName=PortBox}" Padding="0" VerticalAlignment="Center" Margin="0,0,10,0" />
+                        <TextBox x:Name="PortBox" Width="100" Text="{Binding Port, UpdateSourceTrigger=PropertyChanged}" />
                     </StackPanel>
-                    <TextBlock Style="{StaticResource Help}"
+                    <TextBlock Margin="0,4,0,0" TextWrapping="Wrap" Opacity="0.75"
                                Text="Used on every listen address (Access tab). The client snippets use it too." />
 
-                    <TextBlock Style="{StaticResource Help}" Margin="0,24,0,0"
+                    <TextBlock Margin="0,24,0,0" TextWrapping="Wrap" Opacity="0.75"
                                Text="Changes on every tab take effect when you save, which restarts the server." />
                 </StackPanel>
             </ScrollViewer>
@@ -45,8 +46,8 @@
         <!-- Access: which tokens, and from where. -->
         <TabItem Header="Access">
             <ScrollViewer VerticalScrollBarVisibility="Auto">
-                <StackPanel Style="{StaticResource Page}">
-                    <TextBlock Style="{StaticResource Heading}" Margin="0,0,0,6" Text="Access tokens" />
+                <StackPanel Margin="10,10,20,20">
+                    <TextBlock FontWeight="Bold" Margin="0,0,0,6" Text="Access tokens" />
                     <Grid>
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="Auto" />
@@ -59,50 +60,55 @@
                             <RowDefinition Height="Auto" />
                         </Grid.RowDefinitions>
 
-                        <TextBlock Text="Full access:" VerticalAlignment="Center" Margin="0,0,10,0" />
-                        <TextBox Grid.Column="1" IsReadOnly="True" Text="{Binding Token, Mode=OneWay}" />
+                        <Label Content="F_ull access:" Target="{Binding ElementName=TokenBox}" Padding="0" VerticalAlignment="Center" Margin="0,0,10,0" />
+                        <TextBox x:Name="TokenBox" Grid.Column="1" IsReadOnly="True" Text="{Binding Token, Mode=OneWay}" />
                         <Button Grid.Column="2" Content="Copy" Margin="10,0,0,0" Command="{Binding CopyTokenCommand}" />
                         <Button Grid.Column="3" Content="Regenerate" Margin="10,0,0,0" Command="{Binding RegenerateTokenCommand}"
                                 ToolTip="Creates a new token. Clients using the old one must be updated." />
 
-                        <TextBlock Grid.Row="1" Text="Read only:" VerticalAlignment="Center" Margin="0,10,10,0" />
-                        <TextBox Grid.Row="1" Grid.Column="1" Margin="0,10,0,0" IsReadOnly="True" Text="{Binding ReadOnlyToken, Mode=OneWay}" />
+                        <Label Grid.Row="1" Content="_Read only:" Target="{Binding ElementName=ReadOnlyTokenBox}" Padding="0" VerticalAlignment="Center" Margin="0,10,10,0" />
+                        <TextBox x:Name="ReadOnlyTokenBox" Grid.Row="1" Grid.Column="1" Margin="0,10,0,0" IsReadOnly="True" Text="{Binding ReadOnlyToken, Mode=OneWay}" />
                         <Button Grid.Row="1" Grid.Column="2" Content="Copy" Margin="10,10,0,0" Command="{Binding CopyReadOnlyTokenCommand}" />
                         <Button Grid.Row="1" Grid.Column="3" Content="Regenerate" Margin="10,10,0,0" Command="{Binding RegenerateReadOnlyTokenCommand}"
                                 ToolTip="Creates a new read-only token. Clients using the old one must be updated." />
                     </Grid>
-                    <TextBlock Style="{StaticResource Help}"
-                               Text="The full-access token can use every tool the Permissions tab allows; the read-only token only read tools. Both are stored encrypted for your Windows account." />
+                    <TextBlock Margin="0,4,0,0" TextWrapping="Wrap" Opacity="0.75"
+                               Text="The full-access token can use every tool the Permissions tab allows; the read-only token only read tools. A regenerated token replaces the old one when you save. Both are stored encrypted for your Windows account." />
 
-                    <TextBlock Style="{StaticResource Heading}" Text="Listen addresses" />
-                    <TextBox Text="{Binding ListenAddress, UpdateSourceTrigger=PropertyChanged}" />
-                    <TextBlock Style="{StaticResource Help}"
-                               Text="127.0.0.1 (this PC) is always included. To let other machines connect, add IPv4 addresses of this PC separated by commas (such as its Tailscale address), or * for every network interface, your LAN included."
-                               ToolTip="Example: 127.0.0.1, 100.64.0.1. If an address isn't available yet (for example Tailscale isn't connected), the server keeps running on this PC and tries that address again every minute." />
+                    <Label Content="_Listen addresses" Target="{Binding ElementName=ListenBox}" Padding="0" FontWeight="Bold" Margin="0,20,0,6" />
+                    <TextBox x:Name="ListenBox" Text="{Binding ListenAddress, UpdateSourceTrigger=PropertyChanged}" />
+                    <TextBlock Margin="0,4,0,0" TextWrapping="Wrap" Opacity="0.75"
+                               Text="127.0.0.1 (this PC) is always included. To let other machines connect, add IPv4 addresses of this PC separated by commas, for example 127.0.0.1, 100.64.0.1 for a Tailscale address, or * for every network interface, your LAN included. If an address isn't available yet, the server runs on this PC and tries it again every minute." />
 
                     <StackPanel Visibility="{Binding IsRemote, Converter={StaticResource Visible}}">
-                        <TextBlock Style="{StaticResource Heading}" Text="Other machines" />
+                        <TextBlock FontWeight="Bold" Margin="0,20,0,6" Text="Other machines" />
                         <TextBlock TextWrapping="Wrap" Text="{Binding RemoteEndpoints, StringFormat='They connect to: {0}'}" />
                         <TextBlock Margin="0,8,0,0" TextWrapping="Wrap" FontWeight="Bold"
                                    Text="Plain HTTP sends the token unencrypted, so prefer an encrypted network such as Tailscale." />
-                        <CheckBox Content="Allow full access from other machines" IsChecked="{Binding AllowRemoteFullAccess}" Margin="0,10,0,0" />
-                        <TextBlock Style="{StaticResource Help}"
-                                   Text="When off, other machines can only use the read-only token. When on, they can use every tool this PC can." />
+                        <CheckBox Content="Allow _full access from other machines" IsChecked="{Binding AllowRemoteFullAccess}" Margin="0,10,0,0" />
+                        <TextBlock Margin="0,4,0,0" TextWrapping="Wrap" Opacity="0.75"
+                                   Text="When off, other machines can only use the read-only token. When on, they can use every tool the Permissions tab allows." />
 
                         <TextBlock Margin="0,14,0,4" TextWrapping="Wrap"
-                                   Text="One-time Windows setup. Run in an administrator terminal, then restart Playnite:"
-                                   ToolTip="Windows only lets Playnite listen on these addresses after a URL reservation per address. Once the port has one, 127.0.0.1 needs one too." />
-                        <DockPanel>
-                            <Button DockPanel.Dock="Right" Content="Copy" Margin="10,0,0,0" VerticalAlignment="Top" Command="{Binding CopyUrlAclCommand}" />
+                                   Text="One-time Windows setup: Windows only lets Playnite listen on these addresses after a URL reservation for each, and once the port has one, 127.0.0.1 needs one too. Run in an administrator terminal, then restart Playnite:" />
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
                             <TextBox IsReadOnly="True" TextWrapping="Wrap" FontFamily="Consolas" Text="{Binding UrlAclCommand, Mode=OneWay}" />
-                        </DockPanel>
+                            <Button Grid.Column="1" Content="Copy" Margin="10,0,0,0" VerticalAlignment="Top" Command="{Binding CopyUrlAclCommand}" />
+                        </Grid>
                         <TextBlock Margin="0,8,0,4" TextWrapping="Wrap"
-                                   Text="Then let the port through Windows Firewall (administrator PowerShell):"
-                                   ToolTip="For Tailscale addresses the rule only admits the tailnet; otherwise it admits private networks." />
-                        <DockPanel>
-                            <Button DockPanel.Dock="Right" Content="Copy" Margin="10,0,0,0" VerticalAlignment="Top" Command="{Binding CopyFirewallCommand}" />
+                                   Text="Then let the port through Windows Firewall (administrator PowerShell). For Tailscale addresses the rule admits only the tailnet; otherwise it admits private networks:" />
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
                             <TextBox IsReadOnly="True" TextWrapping="Wrap" FontFamily="Consolas" Text="{Binding FirewallCommand, Mode=OneWay}" />
-                        </DockPanel>
+                            <Button Grid.Column="1" Content="Copy" Margin="10,0,0,0" VerticalAlignment="Top" Command="{Binding CopyFirewallCommand}" />
+                        </Grid>
                     </StackPanel>
                 </StackPanel>
             </ScrollViewer>
@@ -111,46 +117,45 @@
         <!-- Permissions: what the full-access token may change. Everything indented depends on "Allow modifications". -->
         <TabItem Header="Permissions">
             <ScrollViewer VerticalScrollBarVisibility="Auto">
-                <StackPanel Style="{StaticResource Page}">
-                    <TextBlock Style="{StaticResource Help}" Margin="0,0,0,12"
-                               Text="Read tools always work. These options allow changes, for clients using the full-access token. Tools that are off stay visible to assistants, which tell you which option to turn on." />
+                <StackPanel Margin="10,10,20,20">
+                    <TextBlock Margin="0,0,0,12" TextWrapping="Wrap" Opacity="0.75"
+                               Text="Read tools always work. The options below allow changes, and only for clients using the full-access token. Assistants still see tools that are off, and tell you which option to turn on." />
+                    <TextBlock Margin="0,0,0,12" TextWrapping="Wrap" Visibility="{Binding IsRemote, Converter={StaticResource Visible}}"
+                               Text="Other machines can connect too (Access tab). They get these permissions only while &quot;Allow full access from other machines&quot; is on there." />
 
-                    <CheckBox Content="Allow modifications" FontWeight="Bold" IsChecked="{Binding AllowModifications}" />
-                    <TextBlock Style="{StaticResource Help}"
-                               Text="Lets assistants change your library (completion status, tags, favorites, scores, notes, metadata, images, filter presets) and remove games."
-                               ToolTip="Every change is recorded with its old value in changes.jsonl in this extension's data folder, so it can be undone." />
+                    <CheckBox Content="Allow _modifications" FontWeight="Bold" IsChecked="{Binding AllowModifications}" />
+                    <TextBlock Margin="0,4,0,0" TextWrapping="Wrap" Opacity="0.75"
+                               Text="Lets assistants change your library: completion status, tags, favorites, scores, notes, metadata, images and filter presets. They can also remove games from the library. Every change is recorded with its old value in changes.jsonl in this extension's data folder, so most changes can be reversed." />
 
-                    <StackPanel Margin="24,12,0,0" IsEnabled="{Binding AllowModifications}">
+                    <StackPanel Style="{StaticResource Dependent}" IsEnabled="{Binding AllowModifications}">
+                        <TextBlock TextWrapping="Wrap" Opacity="0.75" Margin="0,0,0,10" Text="These need &quot;Allow modifications&quot;." />
+
                         <StackPanel Orientation="Horizontal">
-                            <TextBlock Text="Most changes per hour:" VerticalAlignment="Center" Margin="0,0,10,0" />
-                            <TextBox Width="80" Text="{Binding MaxChangesPerHour, UpdateSourceTrigger=PropertyChanged}" />
+                            <Label Content="Most _changes per hour:" Target="{Binding ElementName=ChangesBox}" Padding="0" VerticalAlignment="Center" Margin="0,0,10,0" />
+                            <TextBox x:Name="ChangesBox" Width="80" Text="{Binding MaxChangesPerHour, UpdateSourceTrigger=PropertyChanged}" />
                         </StackPanel>
-                        <TextBlock Style="{StaticResource Help}"
+                        <TextBlock Margin="0,4,0,0" TextWrapping="Wrap" Opacity="0.75"
                                    Text="0 means no limit. A call that could go over the limit is refused before anything changes." />
 
-                        <CheckBox Content="Allow game control (install, uninstall, start)" IsChecked="{Binding AllowGameControl}" Margin="0,16,0,0" />
-                        <TextBlock Style="{StaticResource Help}"
-                                   Text="Lets assistants install, uninstall, start and add games on this PC. Uninstalling deletes the game's files."
-                                   ToolTip="Steam games are installed and uninstalled silently through the running Steam client (an unofficial method). Other launchers may show a dialog here that someone has to confirm." />
-                        <StackPanel Margin="24,8,0,0" IsEnabled="{Binding AllowGameControl}">
+                        <CheckBox Content="Allow _game control (install, uninstall, start, add)" IsChecked="{Binding AllowGameControl}" Margin="0,16,0,0" />
+                        <TextBlock Margin="0,4,0,0" TextWrapping="Wrap" Opacity="0.75"
+                                   Text="Lets assistants install, uninstall, start and add games on this PC. Uninstalling deletes the game's files. Steam games are installed and uninstalled silently, without a prompt, through the running Steam client (an unofficial method); other launchers may show a dialog here that someone has to confirm." />
+                        <StackPanel Style="{StaticResource Dependent}" Margin="24,8,0,0" IsEnabled="{Binding AllowGameControl}">
                             <StackPanel Orientation="Horizontal">
-                                <TextBlock Text="Default Steam library:" VerticalAlignment="Center" Margin="0,0,10,0" />
-                                <TextBox Width="220" Text="{Binding DefaultSteamLibrary, UpdateSourceTrigger=PropertyChanged}" />
+                                <Label Content="Default _Steam library:" Target="{Binding ElementName=SteamLibraryBox}" Padding="0" VerticalAlignment="Center" Margin="0,0,10,0" />
+                                <TextBox x:Name="SteamLibraryBox" Width="220" Text="{Binding DefaultSteamLibrary, UpdateSourceTrigger=PropertyChanged}" />
                             </StackPanel>
-                            <TextBlock Style="{StaticResource Help}"
-                                       Text="A drive letter (E) or Steam library folder (E:\SteamLibrary). Empty: the library with the most free space."
-                                       ToolTip="It must be a library Steam already has (Steam > Settings > Storage). If it's missing, installs that don't name a library are refused." />
+                            <TextBlock Margin="0,4,0,0" TextWrapping="Wrap" Opacity="0.75"
+                                       Text="A drive letter (E) or Steam library folder (E:\SteamLibrary). Empty: the library with the most free space. It must be a library Steam already has (Steam > Settings > Storage); otherwise installs that don't name a library are refused." />
                         </StackPanel>
 
-                        <CheckBox Content="Allow extension actions" IsChecked="{Binding AllowExtensionActions}" Margin="0,16,0,0" />
-                        <TextBlock Style="{StaticResource Help}"
-                                   Text="Lets assistants run items from other extensions' menus, as if you clicked them. The journal can't undo what they do."
-                                   ToolTip="Dialogs they open are closed unanswered (cancelled) unless the assistant asks to leave them for you. Listing the items needs no permission." />
+                        <CheckBox Content="Allow extension _actions" IsChecked="{Binding AllowExtensionActions}" Margin="0,16,0,0" />
+                        <TextBlock Margin="0,4,0,0" TextWrapping="Wrap" Opacity="0.75"
+                                   Text="Lets assistants run items from other extensions' menus, as if you clicked them. Dialogs they open are cancelled unless the assistant asks to leave them for you. Each run counts as one change; the journal can't undo what they do. Listing the items needs no permission." />
 
-                        <CheckBox Content="Allow extension integrations" IsChecked="{Binding AllowExtensionIntegrations}" Margin="0,16,0,0" />
-                        <TextBlock Style="{StaticResource Help}"
-                                   Text="Lets assistants use the write tools other extensions add to this server. Their read tools always work."
-                                   ToolTip="Each successful call counts as one change per hour and is recorded in changes.jsonl, but only the extension can undo it." />
+                        <CheckBox Content="Allow extension _integrations" IsChecked="{Binding AllowExtensionIntegrations}" Margin="0,16,0,0" />
+                        <TextBlock Margin="0,4,0,0" TextWrapping="Wrap" Opacity="0.75"
+                                   Text="Lets assistants use the write tools other extensions add to this server; their read tools always work. Each successful call counts as one change and is recorded in changes.jsonl, but only the extension can undo it." />
                     </StackPanel>
                 </StackPanel>
             </ScrollViewer>
@@ -159,33 +164,45 @@
         <!-- Connect a client: ready-to-copy configuration. -->
         <TabItem Header="Connect a client">
             <ScrollViewer VerticalScrollBarVisibility="Auto">
-                <StackPanel Style="{StaticResource Page}">
-                    <TextBlock Style="{StaticResource Help}" Margin="0"
-                               Text="These use the full-access token from the Access tab. For a client that should only read, replace it with the read-only token." />
+                <StackPanel Margin="10,10,20,20">
+                    <TextBlock TextWrapping="Wrap" Opacity="0.75"
+                               Text="These use the full-access token from the Access tab; for a client that should only read, use the read-only token instead. If you changed the port or a token, save before using them." />
 
-                    <TextBlock Style="{StaticResource Heading}" Text="Claude Code" />
-                    <TextBlock Style="{StaticResource Help}" Margin="0,0,0,6"
+                    <TextBlock FontWeight="Bold" Margin="0,20,0,6" Text="Claude Code" />
+                    <TextBlock TextWrapping="Wrap" Opacity="0.75" Margin="0,0,0,6"
                                Text="Run this in a terminal to register the server for all your projects:" />
-                    <DockPanel>
-                        <Button DockPanel.Dock="Right" Content="Copy" Margin="10,0,0,0" VerticalAlignment="Top" Command="{Binding CopyClaudeCommandCommand}" />
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
                         <TextBox IsReadOnly="True" TextWrapping="Wrap" FontFamily="Consolas" Text="{Binding ClaudeCommand, Mode=OneWay}" />
-                    </DockPanel>
+                        <Button Grid.Column="1" Content="Copy" Margin="10,0,0,0" VerticalAlignment="Top" Command="{Binding CopyClaudeCommandCommand}" />
+                    </Grid>
 
-                    <TextBlock Style="{StaticResource Heading}" Text="Claude Desktop" />
-                    <TextBlock Style="{StaticResource Help}" Margin="0,0,0,6"
+                    <TextBlock FontWeight="Bold" Margin="0,20,0,6" Text="Claude Desktop" />
+                    <TextBlock TextWrapping="Wrap" Opacity="0.75" Margin="0,0,0,6"
                                Text="Add this to claude_desktop_config.json (Settings > Developer > Edit Config) and restart Claude Desktop. Requires Node.js 18 or newer." />
-                    <DockPanel>
-                        <Button DockPanel.Dock="Right" Content="Copy" Margin="10,0,0,0" VerticalAlignment="Top" Command="{Binding CopyClaudeDesktopConfigCommand}" />
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
                         <TextBox IsReadOnly="True" TextWrapping="Wrap" FontFamily="Consolas" Text="{Binding ClaudeDesktopConfig, Mode=OneWay}" />
-                    </DockPanel>
+                        <Button Grid.Column="1" Content="Copy" Margin="10,0,0,0" VerticalAlignment="Top" Command="{Binding CopyClaudeDesktopConfigCommand}" />
+                    </Grid>
 
-                    <TextBlock Style="{StaticResource Heading}" Text="Other MCP clients" />
-                    <TextBlock Style="{StaticResource Help}" Margin="0,0,0,6"
+                    <TextBlock FontWeight="Bold" Margin="0,20,0,6" Text="Other MCP clients" />
+                    <TextBlock TextWrapping="Wrap" Opacity="0.75" Margin="0,0,0,6"
                                Text="For clients configured with an mcp.json file that supports HTTP servers (for example LM Studio or Cursor):" />
-                    <DockPanel>
-                        <Button DockPanel.Dock="Right" Content="Copy" Margin="10,0,0,0" VerticalAlignment="Top" Command="{Binding CopyJsonConfigCommand}" />
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
                         <TextBox IsReadOnly="True" TextWrapping="Wrap" FontFamily="Consolas" Text="{Binding JsonConfig, Mode=OneWay}" />
-                    </DockPanel>
+                        <Button Grid.Column="1" Content="Copy" Margin="10,0,0,0" VerticalAlignment="Top" Command="{Binding CopyJsonConfigCommand}" />
+                    </Grid>
                 </StackPanel>
             </ScrollViewer>
         </TabItem>
