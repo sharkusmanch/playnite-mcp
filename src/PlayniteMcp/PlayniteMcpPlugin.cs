@@ -259,7 +259,7 @@ namespace PlayniteMcp
             if (!Settings.AllowModifications)
             {
                 instructions += " Modifications are currently disabled: write tools will fail until the user enables " +
-                    "\"Allow modifications\" in Playnite (Add-ons > Extensions settings > Generic > Playnite MCP Server). " +
+                    "\"Allow modifications\" in Playnite (Add-ons > Extensions settings > Generic > Playnite MCP Server, Permissions tab). " +
                     "If the user asks for a change, tell them how to enable it.";
             }
 

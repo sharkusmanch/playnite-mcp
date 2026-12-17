@@ -49,7 +49,7 @@ Each call reports which games were updated, unchanged, failed to save or not fou
 
 ### Limits and records
 
-- **Change limit:** at most 500 game changes per rolling hour by default (*Most game changes per hour*; 0 means no limit). A call that could go over the limit is refused before anything changes. Values a call creates (such as new tags) count too.
+- **Change limit:** at most 500 game changes per rolling hour by default (*Most changes per hour*; 0 means no limit). A call that could go over the limit is refused before anything changes. Values a call creates (such as new tags) count too.
 - **Journal:** every change is appended to [`changes.jsonl`](files.md#changesjsonl). Entries of one call share a `call` id.
 - **Backups:** `set_game_image` and `remove_games` copy files to [`backups\<game id>\`](files.md#backups) before Playnite deletes them.
 - Turning *Allow modifications* off also stops writes that were already waiting to run.

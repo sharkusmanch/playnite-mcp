@@ -335,7 +335,7 @@ namespace PlayniteMcp.Tests
         {
             AssertToolError(Call("{'name':'write_thing','arguments':{'a':'x'}}"),
                 "Modifications are disabled. Ask the user to enable \"Allow modifications\" in Playnite: " +
-                "Add-ons > Extensions settings > Generic > Playnite MCP Server, then save. No changes were made.");
+                "Add-ons > Extensions settings > Generic > Playnite MCP Server, Permissions tab, then save. No changes were made.");
             Assert.That(write.Calls, Is.Empty);
         }
 

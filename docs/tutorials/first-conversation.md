@@ -21,13 +21,13 @@ A `.pext` file appears in `dist/`. Double-click it, confirm the installation in 
 
 In Playnite, open **Add-ons > Extensions settings > Generic > Playnite MCP Server**.
 
-At the top you see the server status, which reads `Running at http://127.0.0.1:39821/mcp.` Below it are your two access tokens and, further down, ready-made configuration for several clients.
+The settings have four tabs. On **Server** you see the server status, which reads `Running at http://127.0.0.1:39821/mcp.` **Access** has your two access tokens, and **Connect a client** has ready-made configuration for several clients.
 
-Notice that **Allow modifications** is off. For now, the assistant can only read.
+On **Permissions**, notice that **Allow modifications** is off. For now, the assistant can only read.
 
 ## 3. Connect Claude Code
 
-Find the Claude Code command on the settings page, click **Copy**, and run it in a terminal. It looks like this, with your own token:
+Open the **Connect a client** tab, find the Claude Code command, click **Copy**, and run it in a terminal. It looks like this, with your own token:
 
 ```sh
 claude mcp add --transport http --scope user playnite http://127.0.0.1:39821/mcp --header "Authorization: Bearer YOUR_TOKEN"

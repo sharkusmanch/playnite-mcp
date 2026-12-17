@@ -1,9 +1,9 @@
 # How to replace a leaked token
 
-1. Open **Playnite > Add-ons > Extensions settings > Generic > Playnite MCP Server**.
+1. Open **Playnite > Add-ons > Extensions settings > Generic > Playnite MCP Server**, **Access** tab.
 2. Click **Regenerate** next to the token that leaked: the full-access token or the read-only token.
 3. Click **Save**. The old token stops working immediately.
-4. Update every client that used it, with the new token or the refreshed configuration from the settings page. For Claude Code:
+4. Update every client that used it, with the new token or the refreshed configuration from the **Connect a client** tab. For Claude Code:
 
    ```sh
    claude mcp remove playnite --scope user

@@ -22,11 +22,11 @@ In the settings, set **Listen addresses** to `127.0.0.1` plus the address, separ
 
 `127.0.0.1` is always included even if you leave it out. To listen on every network interface, including your LAN, use `*` instead.
 
-When an address is added, the settings page shows the Windows commands for it, with **Copy** buttons. Click **Save**.
+When an address is added, the **Access** tab shows the Windows commands for it, with **Copy** buttons. Click **Save**.
 
 ## 3. Reserve the URLs and open the firewall
 
-In an **administrator** terminal, run the commands from the settings page. For a Tailscale address they look like this:
+In an **administrator** terminal, run the commands from the **Access** tab. For a Tailscale address they look like this:
 
 ```powershell
 netsh http add urlacl url=http://127.0.0.1:39821/ user="DOMAIN\you"

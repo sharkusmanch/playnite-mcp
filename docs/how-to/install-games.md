@@ -6,7 +6,7 @@ Needs both [*Allow modifications* and *Allow game control*](allow-changes.md), a
 
 Without further instructions, a Steam game goes to the Steam library with the most free space. To pick one instead:
 
-- **For every install:** set **Default Steam library** in the settings to a drive letter (`E`) or a library folder (`E:\SteamLibrary`), and save. A default that matches no Steam library is refused, never replaced by another drive.
+- **For every install:** set **Default Steam library** (settings, **Permissions** tab) to a drive letter (`E`) or a library folder (`E:\SteamLibrary`), and save. A default that matches no Steam library is refused, never replaced by another drive.
 - **For one install:** tell the assistant which drive or folder; `install_game` takes `steam_library`.
 
 To see the choices, ask "Which Steam libraries do I have?". `get_install_status` without games lists them with their free space and the current default. A drive only becomes a choice once it is a library in Steam (**Steam > Settings > Storage**).
