@@ -1,10 +1,12 @@
 # Tools reference
 
-All tools are listed to every client. Write tools refuse to run without *Allow modifications* and the full-access token; game control tools also need *Allow game control*. While a tool is disabled, its description starts with a `[Disabled: ...]` note that says which setting turns it on.
+All tools are listed to every client. Write tools refuse to run without *Allow modifications* and the full-access token; game control tools also need *Allow game control*, and extension integrations' write tools *Allow extension integrations*. While a tool is disabled, its description starts with a `[Disabled: ...]` note that says which setting turns it on.
 
 - [Read tools](#read-tools)
 - [Write tools](#write-tools)
 - [Game control tools](#game-control-tools)
+- [Extension action tool](#extension-action-tool)
+- [Tools from other extensions](#tools-from-other-extensions)
 
 ## Read tools
 
@@ -25,6 +27,7 @@ All tools are listed to every client. Write tools refuse to run without *Allow m
 | `list_notifications` | The notifications in Playnite's notification panel, oldest first: id, type (`info` or `error`), text (cut at 1,000 characters), and `clickable` when clicking one in Playnite runs something. `type` and `text` filter them. Add-ons report results and problems here, including what an extension action did. |
 | `get_playnite_info` | This installation, for comparing machines: Playnite version, desktop or fullscreen mode, portable and offline mode, themes, language, startup, import and update settings, installed extensions with versions and disabled state, and library plugins with game counts. Optionally only some sections. |
 | `list_extension_actions` | The items other extensions add to Playnite's main menu and, for up to 50 given games, to the game menu, as Playnite would build those menus. Each item has its extension, its menu path (`Extensions \| Ludusavi`; `\|` between submenus) and an `action` id, grouped by menu. Also the items extensions add to global search, the top panel and the sidebar (`global_search`, `top_panel`, `sidebar`). Items differ per game and with the extension's state (a backup extension lists restore entries only once it has loaded its backups). `text` keeps items whose label or menu contains it; `extension` keeps extensions whose name or id does; `max_items` (default 100, max 500) caps the list. Script extensions (PowerShell, IronPython) are not included. Listing asks each extension for its menu items, as opening a menu does, and runs none of them. |
+| `list_extension_integrations` | The other extensions that add their own tools to this server through [extension integrations](extension-integrations.md): each one's namespace, title and tools (`<namespace>_<tool>`, read or write), the extensions and tools that were skipped with the reason, whether their write tools are enabled, and the call timeout. Found when the server starts. |
 | `get_selected_games` | The games selected in Playnite's library view right now (up to 50 listed), so "this game" can mean what you have selected. |
 | `get_running_game` | Games running, launching, installing or uninstalling right now, so an assistant can check whether you are playing before doing something disruptive. |
 | `list_emulators` | Configured emulators: whether the install folder exists, built-in and custom profiles with their platforms (custom ones with executable and arguments; scripts are named, not shown), and the game scanners with their folders. |
@@ -100,3 +103,11 @@ Requires *Allow modifications*, *Allow extension actions* and the full-access to
 - **Progress windows** (Playnite's own, from `ActivateGlobalProgress`) are never closed: closing one does not stop the work. The call waits for them; one still open at the end is reported as still working.
 - **What it can't see:** work an item continues in the background after returning, and results it doesn't report in a window or notification. The journal records each run (`extension`, `menu`, `label`, `ids`) and its `outcome`, but cannot undo it.
 - One item runs at a time. Script extensions are not included.
+
+## Tools from other extensions
+
+Other Playnite extensions can add their own tools through [extension integrations](extension-integrations.md). They are listed after the built-in tools, named `<namespace>_<tool>` (for example `graphics_profiles_status`), with descriptions starting "From the *Title* extension:". `list_extension_integrations` shows which extensions offer tools and which were skipped.
+
+- **Read tools** work like the built-in read tools, also with the read-only token.
+- **Write tools** need *Allow modifications*, *Allow extension integrations* and the full-access token. Each call that succeeds counts as one change against the hourly limit and is journaled with its arguments and result, but the journal can't undo it.
+- The extension validates the arguments, not Playnite MCP. Calls run off Playnite's UI thread, one at a time per extension, with a 60-second timeout.

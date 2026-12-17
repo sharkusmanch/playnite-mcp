@@ -13,6 +13,7 @@ Open **Playnite > Add-ons > Extensions settings > Generic > Playnite MCP Server*
 | **Allow modifications** | off | Lets the full-access token run write tools. |
 | **Most game changes per hour** | `500` | Rolling one-hour limit on changes by write and game control tools; `0` means no limit. Rebuilt from the journal, so it survives restarts. |
 | **Allow extension actions** | off | Lets the full-access token run `run_extension_action`: other extensions' menu items, as if clicked. Also needs *Allow modifications*. Each run counts as one change. Listing the items (`list_extension_actions`) needs no setting. |
+| **Allow extension integrations** | off | Lets the full-access token run the write tools other extensions offer through [extension integrations](extension-integrations.md). Also needs *Allow modifications*. Each successful call counts as one change. Their read tools, and `list_extension_integrations`, need no setting. |
 | **Allow game control (install, uninstall, start)** | off | Lets the full-access token run `install_game`, `uninstall_game` and `start_game`. Also needs *Allow modifications*. |
 | **Default Steam library** | empty | Drive letter (`E`) or Steam library folder (`E:\SteamLibrary`) that `install_game` uses when no library is given. Empty: the library with the most free space. One that matches no Steam library is refused, not replaced. |
 

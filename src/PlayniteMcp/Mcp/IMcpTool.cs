@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using Newtonsoft.Json.Linq;
 
 namespace PlayniteMcp.Mcp
@@ -33,6 +34,32 @@ namespace PlayniteMcp.Mcp
     /// </summary>
     public interface IMcpExtensionActionTool : IMcpWriteTool
     {
+    }
+
+    /// <summary>
+    /// A tool another extension offers through an extension integration. Its arguments are passed on unchecked:
+    /// validating them against the schema is the extension's job.
+    /// </summary>
+    public interface IMcpIntegrationTool : IMcpTool
+    {
+    }
+
+    /// <summary>
+    /// An extension integration's write tool; needs "Allow extension integrations" as well as "Allow modifications" and
+    /// the full-access token.
+    /// </summary>
+    public interface IMcpIntegrationWriteTool : IMcpIntegrationTool, IMcpWriteTool
+    {
+    }
+
+    /// <summary>Tools found after the server was created (other extensions' integrations), and what to tell clients about them.</summary>
+    public interface IMcpToolSource
+    {
+        /// <summary>May block until the tools are known.</summary>
+        IReadOnlyList<IMcpTool> Tools { get; }
+
+        /// <summary>Appended to the server instructions; may be empty. May block like <see cref="Tools"/>.</summary>
+        string Instructions { get; }
     }
 
     /// <summary>Thrown by tools for invalid input; reported back to the model as a tool error.</summary>

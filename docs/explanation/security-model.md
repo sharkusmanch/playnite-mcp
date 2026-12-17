@@ -18,6 +18,8 @@ Two tokens give two levels of access:
 
 From another machine, the full-access token is refused unless *Allow full access from other machines* is on. Over plain HTTP the token crosses the network unencrypted, and changing the library or installing games is the part worth protecting.
 
+Other extensions can add tools of their own ([extension integrations](../reference/extension-integrations.md)). Each extension declares which of its tools are read tools and which are write tools, and Playnite MCP follows that declaration: their read tools are open to the read-only token like the built-in ones, and their write tools need *Allow extension integrations* as well as *Allow modifications*. Installed extensions already run with your account's full rights inside Playnite, so this doesn't add new trust; it decides which of their tools an assistant may call. An extension that marks a tool with side effects as `read` makes it available to read-only clients.
+
 Write tools stay listed even while disabled, with a note saying which setting enables them. That way the assistant can tell you how to allow a change instead of claiming it can't do it.
 
 ## Limiting the damage of a wrong change
@@ -27,6 +29,7 @@ An assistant with write access can still misunderstand a request. So:
 - **The journal** records the before and after of every change, so it can be reversed; see [Undo a change](../how-to/undo-a-change.md).
 - **Backups** keep images and removed games that Playnite would otherwise delete.
 - **Bulk changes** only apply to the exact games the assistant was shown; see [How bulk changes stay safe](safe-bulk-changes.md).
+- **Other extensions' write tools** count one change per call and are journaled with their arguments and result, but only the extension knows how to undo them.
 - **Destructive actions are narrow:** `remove_games` takes at most 10 games and refuses installed or running ones. `uninstall_game` takes at most 5 and refuses running ones.
 
 ## Protecting the server itself

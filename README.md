@@ -22,6 +22,7 @@ Ask things like:
 - **Built for large libraries:** search supports filters, sorting and paging and returns compact rows, so thousands of games don't flood the assistant's context.
 - **Local and authenticated:** by default the server listens on `127.0.0.1` only, and every request needs an access token. A *Listen addresses* setting can also open it to another network, such as a tailnet, with read tools only by default. A separate read-only token gives clients the read tools and nothing else.
 - **Read-only by default:** write tools exist but refuse to run until you enable *Allow modifications*. While writes are off, the assistant tells you how to turn them on instead of claiming it can't do it. Installing, uninstalling and starting games needs a second setting, *Allow game control*.
+- **Tools from other extensions:** other Playnite extensions can offer their own tools through it ([extension integrations](docs/reference/extension-integrations.md)). Their write tools need a separate setting, *Allow extension integrations*.
 
 ## Similar projects
 
@@ -53,8 +54,8 @@ New to it? Follow the tutorial, [Your first conversation with your library](docs
 The [documentation](docs/README.md) follows the [Diátaxis](https://diataxis.fr/) framework:
 
 - **Tutorial:** [Your first conversation with your library](docs/tutorials/first-conversation.md)
-- **How-to guides:** [connect a client](docs/how-to/connect-a-client.md), [allow changes](docs/how-to/allow-changes.md), [change many games at once](docs/how-to/change-many-games.md), [undo a change](docs/how-to/undo-a-change.md), [install and uninstall games](docs/how-to/install-games.md), [reach the server from other machines](docs/how-to/reach-from-other-machines.md), [replace a leaked token](docs/how-to/replace-a-token.md), [troubleshoot](docs/how-to/troubleshoot.md), [build from source](docs/how-to/build-from-source.md)
-- **Reference:** [tools](docs/reference/tools.md), [settings](docs/reference/settings.md), [HTTP endpoint](docs/reference/http-endpoint.md), [files and logs](docs/reference/files.md)
+- **How-to guides:** [connect a client](docs/how-to/connect-a-client.md), [allow changes](docs/how-to/allow-changes.md), [change many games at once](docs/how-to/change-many-games.md), [undo a change](docs/how-to/undo-a-change.md), [install and uninstall games](docs/how-to/install-games.md), [reach the server from other machines](docs/how-to/reach-from-other-machines.md), [replace a leaked token](docs/how-to/replace-a-token.md), [troubleshoot](docs/how-to/troubleshoot.md), [build from source](docs/how-to/build-from-source.md), [offer MCP tools from your extension](docs/how-to/offer-tools-from-an-extension.md)
+- **Reference:** [tools](docs/reference/tools.md), [settings](docs/reference/settings.md), [extension integrations](docs/reference/extension-integrations.md), [HTTP endpoint](docs/reference/http-endpoint.md), [files and logs](docs/reference/files.md)
 - **Explanation:** [security model](docs/explanation/security-model.md), [how bulk changes stay safe](docs/explanation/safe-bulk-changes.md), [how Steam installs work](docs/explanation/steam-installs.md), [listening on the network](docs/explanation/listening-on-the-network.md), [using Playnite's internals](docs/explanation/playnite-internals.md)
 
 ## Privacy

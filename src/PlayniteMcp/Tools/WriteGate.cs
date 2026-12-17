@@ -61,6 +61,37 @@ namespace PlayniteMcp.Tools
 
         public void Record(int count) => Record(count, clock());
 
+        /// <summary>
+        /// Takes <paramref name="count"/> changes if that many are left, in one step, so concurrent calls can't both take
+        /// the last one. Returns the reservation (for <see cref="Release"/>), or null when too few are left.
+        /// </summary>
+        public object Reserve(int count)
+        {
+            lock (sync)
+            {
+                if (Remaining < count)
+                {
+                    return null;
+                }
+
+                var entry = new Entry { Time = clock(), Count = count };
+                recent.Enqueue(entry);
+                return entry;
+            }
+        }
+
+        /// <summary>Gives back a reservation whose change did not happen.</summary>
+        public void Release(object reservation)
+        {
+            if (reservation is Entry entry)
+            {
+                lock (sync)
+                {
+                    entry.Count = 0;
+                }
+            }
+        }
+
         private void Record(int count, DateTime time)
         {
             if (count <= 0)

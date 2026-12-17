@@ -69,6 +69,7 @@ namespace PlayniteMcp
                 AllowModifications = stored.AllowModifications,
                 AllowGameControl = stored.AllowGameControl,
                 AllowExtensionActions = stored.AllowExtensionActions,
+                AllowExtensionIntegrations = stored.AllowExtensionIntegrations,
                 DefaultSteamLibrary = string.IsNullOrWhiteSpace(stored.DefaultSteamLibrary) ? null : stored.DefaultSteamLibrary.Trim(),
                 MaxChangesPerHour = Math.Max(0, stored.MaxChangesPerHour),
                 // A plain-text token is only migrated from files that have no encrypted one. Otherwise someone able to
@@ -118,6 +119,7 @@ namespace PlayniteMcp
                 AllowModifications = settings.AllowModifications,
                 AllowGameControl = settings.AllowGameControl,
                 AllowExtensionActions = settings.AllowExtensionActions,
+                AllowExtensionIntegrations = settings.AllowExtensionIntegrations,
                 DefaultSteamLibrary = settings.DefaultSteamLibrary,
                 MaxChangesPerHour = settings.MaxChangesPerHour,
                 ProtectedToken = TokenProtection.Protect(settings.Token),
@@ -181,6 +183,7 @@ namespace PlayniteMcp
             var watchers = steamWatchers;
             var version = GetType().Assembly.GetName().Version.ToString(3);
             var search = new SearchGamesTool(PlayniteApi);
+            var integrations = new ExtensionIntegrations(() => PlayniteApi.Addons?.Plugins, gate);
             var tools = new List<IMcpTool>
             {
                 new GetLibraryStatsTool(PlayniteApi),
@@ -195,6 +198,7 @@ namespace PlayniteMcp
                 new GetPlayniteInfoTool(PlayniteApi),
                 new ListExtensionActionsTool(PlayniteApi),
                 new RunExtensionActionTool(PlayniteApi, gate),
+                new ListExtensionIntegrationsTool(integrations, Settings.AllowModifications, Settings.AllowExtensionIntegrations),
                 new GetRunningGameTool(PlayniteApi, libraryUpdates),
                 new GetSelectedGamesTool(PlayniteApi),
                 new ListEmulatorsTool(PlayniteApi),
@@ -230,6 +234,10 @@ namespace PlayniteMcp
                 new AddGameTool(PlayniteApi, gate)
             };
 
+            // Every plugin has loaded by now (Playnite started, or settings were saved). Asked in the background; the
+            // first request that needs the tools waits for the answer.
+            integrations.Start(tools.Select(t => t.Name));
+
             var instructions = "Access to the user's Playnite game library and its saved filter presets. Use search_games with filters and paging; " +
                 "libraries can contain thousands of games. Use list_values to find exact filter values. " +
                 "Filter presets (saved views of the library): list_filter_presets, save_filter_preset, delete_filter_presets; " +
@@ -245,7 +253,9 @@ namespace PlayniteMcp
                 "install_game, uninstall_game, start_game and add_game act on the user's PC: only use them when the user asks, " +
                 "and follow installs with get_install_status. " +
                 "list_extension_actions lists what other extensions offer in their menus; run_extension_action runs one of those items " +
-                "as a click would, only when the user asks for it.";
+                "as a click would, only when the user asks for it. " +
+                "Other extensions can add their own tools through extension integrations, named <namespace>_<tool>; " +
+                "list_extension_integrations lists them and any that were skipped.";
             if (!Settings.AllowModifications)
             {
                 instructions += " Modifications are currently disabled: write tools will fail until the user enables " +
@@ -265,7 +275,14 @@ namespace PlayniteMcp
                     "\"Allow extension actions\" (and \"Allow modifications\") in the same settings.";
             }
 
-            var handler = new McpHandler(version, instructions, Settings.AllowModifications, tools, Settings.AllowGameControl, Settings.AllowExtensionActions);
+            if (!Settings.AllowExtensionIntegrations)
+            {
+                instructions += " Extension integrations' write tools are currently disabled: they will fail until the user enables " +
+                    "\"Allow extension integrations\" (and \"Allow modifications\") in the same settings. Their read tools work.";
+            }
+
+            var handler = new McpHandler(version, instructions, Settings.AllowModifications, tools, Settings.AllowGameControl, Settings.AllowExtensionActions,
+                Settings.AllowExtensionIntegrations, integrations);
 
             try
             {
