@@ -34,6 +34,7 @@ and, depending on the tool:
 | `event`, `scope`, `games_added`, `error` | `update_library`, when it starts and when it ends. |
 | `method`, `app_id`, `library`, `command`, `event`, `install_directory` | `install_game`, `uninstall_game`: the request, then what Steam or Playnite reported. |
 | `extension`, `menu`, `label`, `ids`, then `outcome` | `run_extension_action`: the item before it runs (`menu` starts with `main menu`, `game menu`, `global search`, `top panel` or `sidebar`), then a second entry with what it did (`returned`, `error`, `windows`, `notifications`). |
+| `extension`, `integration`, `arguments`, then `result`, `result_omitted` or `result_invalid`, and `after_timeout` | A write tool from an [extension integration](extension-integrations.md#write-calls-change-limit-and-journal), once per successful call. |
 | `id`, `type`, `text` | `dismiss_notifications`: each dismissed notification. |
 | `renamed_<kind>`, `created_<kind>`, `deleted_<kind>` (`id`, `name` or `before`/`after`) | `rename_value`, `merge_values`, `delete_values`: each value renamed, created or deleted (`<kind>` is `tag`, `genre`, `company`, `age_rating`, ...). Games they change get `id`, `name`, `before`, `after` entries in `update_game_metadata`'s form. |
 | `id`, `name`, `added` | `add_game`: the new game, with its install state, folder, platforms, source and play action. |

@@ -1,6 +1,4 @@
-using System;
 using System.Collections.Generic;
-using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 
 namespace PlayniteMcp.Mcp
@@ -62,30 +60,6 @@ namespace PlayniteMcp.Mcp
 
         /// <summary>Appended to the server instructions; may be empty. May block like <see cref="Tools"/>.</summary>
         string Instructions { get; }
-    }
-
-    /// <summary>A tool result that is already JSON text; serialized as is, without being parsed and written again.</summary>
-    [JsonConverter(typeof(RawJsonConverter))]
-    public sealed class RawJson
-    {
-        public RawJson(string json)
-        {
-            Json = json;
-        }
-
-        public string Json { get; }
-    }
-
-    public class RawJsonConverter : JsonConverter
-    {
-        public override bool CanConvert(Type objectType) => objectType == typeof(RawJson);
-
-        public override bool CanRead => false;
-
-        public override object ReadJson(JsonReader reader, Type objectType, object existingValue, JsonSerializer serializer) =>
-            throw new NotSupportedException();
-
-        public override void WriteJson(JsonWriter writer, object value, JsonSerializer serializer) => writer.WriteRawValue(((RawJson)value).Json);
     }
 
     /// <summary>Thrown by tools for invalid input; reported back to the model as a tool error.</summary>

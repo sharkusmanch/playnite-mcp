@@ -192,6 +192,55 @@ namespace PlayniteMcp.Tests
             }
         }
 
+        [Test]
+        public void ExtensionsAreAskedAtOnce_SoHungOnesCostTheTimeoutOnce()
+        {
+            using (var release = new ManualResetEventSlim())
+            {
+                var hung = Enumerable.Range(0, 4).Select(_ =>
+                {
+                    var p = With(null);
+                    p.Descriptor = () => { release.Wait(10000); return IntegrationPlugin.Standard; };
+                    return (Plugin)p;
+                }).ToArray();
+                var watch = System.Diagnostics.Stopwatch.StartNew();
+                var integrations = Discover(hung);
+                Assert.That(integrations.Result.Skipped, Has.Count.EqualTo(4));
+                Assert.That(watch.ElapsedMilliseconds, Is.LessThan(1500), "4 x 0.5 s one after another would take 2 s");
+                release.Set();
+            }
+        }
+
+        [Test]
+        public void ADescriptorCallThatHung_IsNotRepeatedOnTheNextStart()
+        {
+            using (var release = new ManualResetEventSlim())
+            {
+                var asked = 0;
+                var slow = With(null);
+                slow.Descriptor = () => { Interlocked.Increment(ref asked); release.Wait(10000); return IntegrationPlugin.Standard; };
+                Assert.That(Skipped(Discover(slow)), Does.Contain("did not return"));
+                Assert.That(Skipped(Discover(slow)), Does.Contain("did not return"));
+                Assert.That(asked, Is.EqualTo(1));
+
+                // Once it has answered, the next start uses a fresh answer.
+                release.Set();
+                Thread.Sleep(100);
+                Assert.That(Discover(slow).Tools, Has.Count.EqualTo(2));
+            }
+        }
+
+        [TestCase("Line one\nline two")]
+        [TestCase("A title that is much too long to be used in every tool description and the instructions")]
+        [TestCase("   ")]
+        public void UnusableTitles_FallBackToTheExtensionName(string title)
+        {
+            var plugin = With(null);
+            plugin.Descriptor = () => new JObject { ["contract"] = 1, ["namespace"] = "abc", ["title"] = title, ["tools"] = new JArray() }.ToString();
+            var found = Discover(plugin).Result.Integrations.Single();
+            Assert.That(found.Title, Is.EqualTo(found.ExtensionName));
+        }
+
         [TestCase(null, "GetMcpIntegration returned null.")]
         [TestCase("", "the descriptor is not valid JSON")]
         [TestCase("{'contract':1,", "the descriptor is not valid JSON")]
@@ -378,7 +427,7 @@ namespace PlayniteMcp.Tests
         private List<JObject> Journal() => File.Exists(journal) ? File.ReadAllLines(journal).Select(Json.Parse).ToList() : new List<JObject>();
 
         [Test]
-        public void Arguments_ArePassedAsRawJson_AndTheResultIsReturnedAsIs()
+        public void Arguments_ArePassedAsJsonText_AndTheResultComesBackAsCompactJson()
         {
             const string answer = "{ \"when\": \"2026-12-17T10:00:00+01:00\",  \"ratio\": 1.50, \"list\": [ ] }";
             plugin.Body = (tool, args) => answer;
@@ -387,7 +436,7 @@ namespace PlayniteMcp.Tests
             // Unknown arguments are the extension's business: no "Unknown argument" check.
             var result = Call(handler, "graphics_profiles_status", "{'app':123,'since':'2026-12-17T10:00:00+01:00','extra':{'x':[1,2]}}");
             Assert.That((bool)result["isError"], Is.False);
-            Assert.That(Text(result), Is.EqualTo(answer));
+            Assert.That(Text(result), Is.EqualTo("{\"when\":\"2026-12-17T10:00:00+01:00\",\"ratio\":1.5,\"list\":[]}"), "dates stay text");
             var call = plugin.Calls.Single();
             Assert.That(call.Tool, Is.EqualTo("status"), "the extension gets its own name, without the namespace");
             Assert.That(call.Arguments, Is.EqualTo("{\"app\":123,\"since\":\"2026-12-17T10:00:00+01:00\",\"extra\":{\"x\":[1,2]}}"));
@@ -450,6 +499,32 @@ namespace PlayniteMcp.Tests
             var result = Call(Handler(Integrations()), "graphics_profiles_status");
             Assert.That((bool)result["isError"], Is.True);
             Assert.That(Text(result), Is.EqualTo("The Graphics Profiles extension returned a result that is not valid JSON."));
+        }
+
+        [Test]
+        public void LenientJson_IsPassedOnAsStrictJson()
+        {
+            plugin.Body = (tool, args) => "/* lead */ {'a':1, /* inside */ b:['x']} // tail";
+            Assert.That(Text(Call(Handler(Integrations()), "graphics_profiles_status")), Is.EqualTo("{\"a\":1,\"b\":[\"x\"]}"));
+        }
+
+        [TestCase("{\"a\":NaN}")]
+        [TestCase("[Infinity]")]
+        [TestCase("new Date(1)")]
+        [TestCase("{\"a\":undefined}")]
+        [TestCase("/* only a comment */")]
+        [TestCase("{} {}")]
+        public void ValuesThatAreNotJson_AreRefused(string answer)
+        {
+            plugin.Body = (tool, args) => answer;
+            Assert.That(Text(Call(Handler(Integrations()), "graphics_profiles_status")), Is.EqualTo("The Graphics Profiles extension returned a result that is not valid JSON."));
+        }
+
+        [Test]
+        public void HugeResults_AreRefused()
+        {
+            plugin.Body = (tool, args) => "\"" + new string('x', ExtensionIntegrations.MaxResultLength) + "\"";
+            Assert.That(Text(Call(Handler(Integrations()), "graphics_profiles_status")), Does.Contain("more than the 1048576 allowed"));
         }
 
         [Test]
@@ -536,6 +611,91 @@ namespace PlayniteMcp.Tests
                 Assert.That(() => Journal().Count, Is.EqualTo(1).After(3000, 50));
                 Assert.That((bool)Journal()[0]["after_timeout"], Is.True);
                 Assert.That(gate.Budget.Remaining, Is.EqualTo(9));
+            }
+        }
+
+        /// <summary>Holds the extension in a 'status' call until released, so other calls queue behind it.</summary>
+        private ManualResetEventSlim Hold()
+        {
+            var release = new ManualResetEventSlim();
+            plugin.Body = (tool, args) =>
+            {
+                if (tool == "status")
+                {
+                    release.Wait(10000);
+                }
+
+                return "{}";
+            };
+            return release;
+        }
+
+        private static void WaitFor(Func<bool> condition)
+        {
+            var until = DateTime.UtcNow.AddSeconds(5);
+            while (!condition() && DateTime.UtcNow < until)
+            {
+                Thread.Sleep(20);
+            }
+
+            Assert.That(condition(), Is.True);
+        }
+
+        [Test]
+        public void AQueuedWrite_IsRefused_WhenTheGateClosesWhileItWaits()
+        {
+            using (var release = Hold())
+            {
+                var handler = Handler(Integrations());
+                var first = System.Threading.Tasks.Task.Run(() => Call(handler, "graphics_profiles_status"));
+                WaitFor(() => plugin.Calls.Count == 1);
+                var write = System.Threading.Tasks.Task.Run(() => Call(handler, "graphics_profiles_import", "{'values':{}}"));
+                Thread.Sleep(200);
+                gate.Close();
+                release.Set();
+
+                Assert.That(Text(write.Result), Is.EqualTo(WriteTool.GateClosedMessage));
+                Assert.That((bool)first.Result["isError"], Is.False);
+                Assert.That(plugin.Calls.Select(c => c.Tool), Is.EqualTo(new[] { "status" }));
+                Assert.That(Journal(), Is.Empty);
+            }
+        }
+
+        [Test]
+        public void QueuedWrites_CanNotOverspendTheHourlyLimit()
+        {
+            gate = new WriteGate(new ChangeBudget(1), journal);
+            using (var release = Hold())
+            {
+                var handler = Handler(Integrations());
+                var first = System.Threading.Tasks.Task.Run(() => Call(handler, "graphics_profiles_status"));
+                WaitFor(() => plugin.Calls.Count == 1);
+                var writes = Enumerable.Range(0, 3).Select(_ => System.Threading.Tasks.Task.Run(() => Call(handler, "graphics_profiles_import", "{'values':{}}"))).ToList();
+                Thread.Sleep(200);
+                release.Set();
+
+                var texts = writes.Select(w => Text(w.Result)).ToList();
+                Assert.That(texts.Count(t => t == "{}"), Is.EqualTo(1));
+                Assert.That(texts.Count(t => t.StartsWith("No more changes are allowed in the next hour")), Is.EqualTo(2));
+                Assert.That(plugin.Calls.Count(c => c.Tool == "import"), Is.EqualTo(1));
+                Assert.That(Journal(), Has.Count.EqualTo(1));
+                Assert.That((bool)first.Result["isError"], Is.False);
+            }
+        }
+
+        [Test]
+        public void OneCallAtATime_AlsoAcrossServerRestarts()
+        {
+            using (var release = Hold())
+            {
+                var before = Handler(Integrations(TimeSpan.FromMilliseconds(200)));
+                Assert.That(Text(Call(before, "graphics_profiles_status")), Does.Contain("did not answer within 0.2 seconds"));
+
+                // Saving the settings starts a new server with new integrations; the extension is still busy.
+                var after = Handler(Integrations(TimeSpan.FromMilliseconds(200)));
+                Assert.That(Text(Call(after, "graphics_profiles_import", "{'values':{}}")), Does.StartWith("The Graphics Profiles extension is still busy").And.EndWith("Nothing was run."));
+                release.Set();
+                Assert.That(() => (bool)Call(after, "graphics_profiles_status")["isError"], Is.False.After(3000, 50));
             }
         }
 

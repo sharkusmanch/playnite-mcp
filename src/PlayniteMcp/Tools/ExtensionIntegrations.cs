@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
@@ -32,6 +33,12 @@ namespace PlayniteMcp.Tools
         public const string GetMethod = "GetMcpIntegration";
         public const string InvokeMethod = "InvokeMcpTool";
         public const int MaxNameLength = 64;
+
+        /// <summary>Longest title used; a longer one (or one with line breaks) is replaced by the extension's name.</summary>
+        public const int MaxTitleLength = 64;
+
+        /// <summary>Longest result passed on, in characters.</summary>
+        public const int MaxResultLength = 1024 * 1024;
 
         /// <summary>How long one tool call may take before the client is told it did not answer.</summary>
         public static readonly TimeSpan DefaultCallTimeout = TimeSpan.FromSeconds(60);
@@ -70,11 +77,9 @@ namespace PlayniteMcp.Tools
             public List<IntegrationTool> Tools = new List<IntegrationTool>();
             public List<KeyValuePair<string, string>> SkippedTools = new List<KeyValuePair<string, string>>();
 
+            internal Guid PluginId;
             internal object Target;
             internal MethodInfo Invoke;
-
-            /// <summary>One call at a time per extension; released when the call returns, even after its timeout.</summary>
-            internal readonly SemaphoreSlim Busy = new SemaphoreSlim(1, 1);
         }
 
         /// <summary>An extension that has the contract's methods but was not taken, and why.</summary>
@@ -153,33 +158,58 @@ namespace PlayniteMcp.Tools
             }
         }
 
+        /// <summary>One extension during discovery.</summary>
+        private class Candidate
+        {
+            public Plugin Plugin;
+            public Tuple<string, string> Who;
+            public MethodInfo Invoke;
+            public Task<string> Descriptor;
+            public string Reason;
+        }
+
         private Found Discover(List<Plugin> list, HashSet<string> reserved)
         {
+            // Every extension is asked at once, so one that hangs costs the discovery timeout once, not once per extension.
+            var candidates = list.Select(Probe).Where(c => c != null).ToList();
+            var deadline = Stopwatch.StartNew();
+            foreach (var candidate in candidates.Where(c => c.Descriptor != null))
+            {
+                var left = discoveryTimeout - deadline.Elapsed;
+                try
+                {
+                    if (!candidate.Descriptor.Wait(left > TimeSpan.Zero ? left : TimeSpan.Zero))
+                    {
+                        candidate.Reason = $"{GetMethod} did not return within {Seconds(discoveryTimeout)} seconds.";
+                        // Observed when it ends, so a late failure is not reported as unobserved.
+                        candidate.Descriptor.ContinueWith(t => _ = t.Exception, TaskContinuationOptions.ExecuteSynchronously);
+                    }
+                }
+                catch (AggregateException e)
+                {
+                    var error = Unwrap(e);
+                    candidate.Reason = $"{GetMethod} threw {error.GetType().FullName}: {error.Message}";
+                }
+            }
+
+            // Parsed in Playnite's plugin order, so the first extension wins a clash.
             var found = new Found();
             var taken = new Dictionary<string, Integration>(StringComparer.Ordinal);
-            foreach (var plugin in list)
+            foreach (var candidate in candidates)
             {
-                Tuple<string, string> who;
-                try
+                var who = candidate.Who;
+                var reason = candidate.Reason;
+                Integration integration = null;
+                if (reason == null)
                 {
-                    who = ExtensionMenus.Identify(plugin);
-                }
-                catch (Exception e)
-                {
-                    who = Tuple.Create(plugin.Id.ToString(), plugin.GetType().Name);
-                    logger.Warn(e, $"MCP could not identify plugin {plugin.Id}.");
-                }
-
-                string reason;
-                Integration integration;
-                try
-                {
-                    integration = Inspect(plugin, who, reserved, taken, out reason);
-                }
-                catch (Exception e)
-                {
-                    integration = null;
-                    reason = "could not be inspected: " + e.Message;
+                    try
+                    {
+                        integration = Read(candidate, reserved, taken, out reason);
+                    }
+                    catch (Exception e)
+                    {
+                        reason = "could not be read: " + e.Message;
+                    }
                 }
 
                 if (integration != null)
@@ -193,7 +223,7 @@ namespace PlayniteMcp.Tools
                         logger.Warn($"MCP extension integration '{integration.Namespace}': skipped tool {skipped.Key}: {skipped.Value}");
                     }
                 }
-                else if (reason != null)
+                else
                 {
                     found.Skipped.Add(new Skipped { ExtensionId = who.Item1, ExtensionName = who.Item2, Reason = reason });
                     logger.Warn($"MCP skipped the extension integration of {who.Item2} ({who.Item1}): {reason}");
@@ -203,12 +233,23 @@ namespace PlayniteMcp.Tools
             return found;
         }
 
-        /// <summary>The extension's integration, or null with the reason it was skipped (no reason: it has no integration).</summary>
-        private Integration Inspect(Plugin plugin, Tuple<string, string> who, HashSet<string> reserved, Dictionary<string, Integration> taken, out string reason)
+        /// <summary>
+        /// Null for an extension without the contract's methods. Otherwise starts asking for its descriptor, or gives the
+        /// reason it is skipped.
+        /// </summary>
+        private Candidate Probe(Plugin plugin)
         {
-            reason = null;
-            var type = plugin.GetType();
-            var methods = type.GetMethods(BindingFlags.Public | BindingFlags.Instance);
+            MethodInfo[] methods;
+            try
+            {
+                methods = plugin.GetType().GetMethods(BindingFlags.Public | BindingFlags.Instance);
+            }
+            catch (Exception e)
+            {
+                logger.Warn(e, $"MCP could not inspect plugin {plugin.Id}.");
+                return null;
+            }
+
             var gets = methods.Where(m => m.Name == GetMethod).ToList();
             var invokes = methods.Where(m => m.Name == InvokeMethod).ToList();
             if (gets.Count == 0 && invokes.Count == 0)
@@ -216,53 +257,71 @@ namespace PlayniteMcp.Tools
                 return null;
             }
 
+            var candidate = new Candidate { Plugin = plugin };
+            try
+            {
+                candidate.Who = ExtensionMenus.Identify(plugin);
+            }
+            catch (Exception e)
+            {
+                candidate.Who = Tuple.Create(plugin.Id.ToString(), plugin.GetType().Name);
+                logger.Warn(e, $"MCP could not identify plugin {plugin.Id}.");
+            }
+
             var get = gets.FirstOrDefault(m => !m.ContainsGenericParameters && m.ReturnType == typeof(string) && m.GetParameters().Length == 0);
-            var invoke = invokes.FirstOrDefault(m => !m.ContainsGenericParameters && m.ReturnType == typeof(string) &&
+            candidate.Invoke = invokes.FirstOrDefault(m => !m.ContainsGenericParameters && m.ReturnType == typeof(string) &&
                 m.GetParameters().Select(p => p.ParameterType).SequenceEqual(new[] { typeof(string), typeof(string) }));
             if (get == null)
             {
-                reason = $"it has no public method 'string {GetMethod}()'.";
-                return null;
+                candidate.Reason = $"it has no public method 'string {GetMethod}()'.";
+            }
+            else if (candidate.Invoke == null)
+            {
+                candidate.Reason = $"it has no public method 'string {InvokeMethod}(string tool, string argumentsJson)'.";
+            }
+            else
+            {
+                // A descriptor call still running from an earlier start (it hung) is waited for again, not repeated.
+                candidate.Descriptor = descriptors.AddOrUpdate(plugin.Id,
+                    _ => AskForDescriptor(get, plugin),
+                    (_, earlier) => earlier.IsCompleted ? AskForDescriptor(get, plugin) : earlier);
             }
 
-            if (invoke == null)
-            {
-                reason = $"it has no public method 'string {InvokeMethod}(string tool, string argumentsJson)'.";
-                return null;
-            }
+            return candidate;
+        }
 
-            var call = Task.Run(() => (string)get.Invoke(plugin, null));
-            try
+        private static readonly ConcurrentDictionary<Guid, Task<string>> descriptors = new ConcurrentDictionary<Guid, Task<string>>();
+
+        private static Task<string> AskForDescriptor(MethodInfo get, Plugin plugin) =>
+            Task.Factory.StartNew(() => (string)get.Invoke(plugin, null), CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+
+        /// <summary>The integration a candidate's descriptor describes, or null with the reason it is skipped.</summary>
+        private Integration Read(Candidate candidate, HashSet<string> reserved, Dictionary<string, Integration> taken, out string reason)
+        {
+            var text = candidate.Descriptor.Result;
+            if (text == null)
             {
-                if (!call.Wait(discoveryTimeout))
-                {
-                    reason = $"{GetMethod} did not return within {Seconds(discoveryTimeout)} seconds.";
-                    return null;
-                }
-            }
-            catch (AggregateException e)
-            {
-                var error = Unwrap(e);
-                reason = $"{GetMethod} threw {error.GetType().FullName}: {error.Message}";
+                reason = $"{GetMethod} returned null.";
                 return null;
             }
 
             JToken parsed;
             try
             {
-                parsed = ParseJson(call.Result);
+                parsed = ParseJson(text);
             }
             catch (JsonException e)
             {
-                reason = call.Result == null ? $"{GetMethod} returned null." : $"the descriptor is not valid JSON: {e.Message}";
+                reason = $"the descriptor is not valid JSON: {e.Message}";
                 return null;
             }
 
-            var integration = Parse(parsed as JObject, who, reserved, taken, out reason);
+            var integration = Parse(parsed as JObject, candidate.Who, reserved, taken, out reason);
             if (integration != null)
             {
-                integration.Target = plugin;
-                integration.Invoke = invoke;
+                integration.PluginId = candidate.Plugin.Id;
+                integration.Target = candidate.Plugin;
+                integration.Invoke = candidate.Invoke;
             }
 
             return integration;
@@ -324,7 +383,13 @@ namespace PlayniteMcp.Tools
             }
 
             var titleToken = descriptor["title"];
-            var title = titleToken?.Type == JTokenType.String && !string.IsNullOrWhiteSpace((string)titleToken) ? ((string)titleToken).Trim() : who.Item2;
+            var title = titleToken?.Type == JTokenType.String ? ((string)titleToken).Trim() : null;
+            // The title goes into the server instructions and every description: one short line, or the extension's name.
+            if (string.IsNullOrEmpty(title) || title.Length > MaxTitleLength || title.Any(char.IsControl))
+            {
+                title = who.Item2;
+            }
+
             var integration = new Integration { ExtensionId = who.Item1, ExtensionName = who.Item2, Namespace = ns, Title = title };
 
             // Names taken by other integrations' tools, so two integrations can't produce the same tool name.
@@ -416,7 +481,12 @@ namespace PlayniteMcp.Tools
 
         private static string Seconds(TimeSpan span) => span.TotalSeconds.ToString("0.###", CultureInfo.InvariantCulture);
 
-        /// <summary>Parses one JSON value, keeping ISO-looking text as strings; throws <see cref="JsonException"/> when it is not one.</summary>
+        private static readonly JsonLoadSettings loadSettings = new JsonLoadSettings { CommentHandling = CommentHandling.Ignore };
+
+        /// <summary>
+        /// Parses one JSON value, keeping ISO-looking text as strings; throws <see cref="JsonException"/> when it is not one.
+        /// Comments are dropped. NaN, Infinity, constructors and undefined, which Newtonsoft reads but JSON doesn't have, are refused.
+        /// </summary>
         public static JToken ParseJson(string text)
         {
             if (text == null)
@@ -426,12 +496,26 @@ namespace PlayniteMcp.Tools
 
             using (var reader = new JsonTextReader(new StringReader(text)) { DateParseHandling = DateParseHandling.None, MaxDepth = 64 })
             {
-                var token = JToken.ReadFrom(reader);
+                var token = JToken.ReadFrom(reader, loadSettings);
                 while (reader.Read())
                 {
                     if (reader.TokenType != JsonToken.Comment)
                     {
                         throw new JsonReaderException("Unexpected text after the JSON value.");
+                    }
+                }
+
+                var tokens = token is JContainer container ? container.DescendantsAndSelf() : new[] { token };
+                foreach (var t in tokens)
+                {
+                    if (t.Type == JTokenType.Constructor || t.Type == JTokenType.Undefined || t.Type == JTokenType.Raw || t.Type == JTokenType.Comment)
+                    {
+                        throw new JsonReaderException($"{t.Type} values are not JSON.");
+                    }
+
+                    if (t is JValue v && v.Value is double d && (double.IsNaN(d) || double.IsInfinity(d)))
+                    {
+                        throw new JsonReaderException("NaN and Infinity are not JSON numbers.");
                     }
                 }
 
@@ -456,6 +540,8 @@ namespace PlayniteMcp.Tools
             var e = Unwrap(thrown);
             if (e is ArgumentException || e is InvalidOperationException)
             {
+                // Logged too: a framework error of these types (a WPF call from the wrong thread) would otherwise pass for a refusal.
+                logger.Warn(e, $"MCP extension integration tool {tool} refused the call.");
                 return new McpToolException(string.IsNullOrWhiteSpace(e.Message) ? $"The {title} extension refused the call ({e.GetType().FullName})." : e.Message);
             }
 
@@ -472,63 +558,80 @@ namespace PlayniteMcp.Tools
             public int State;
         }
 
-        /// <summary>Runs one tool call off Playnite's UI thread, waiting at most the call timeout.</summary>
-        internal RawJson Invoke(IntegrationTool tool, JObject arguments, bool write)
+        /// <summary>
+        /// One call at a time per extension, for as long as Playnite runs: a call that outlived its timeout still holds
+        /// the extension after the server restarts (settings saved).
+        /// </summary>
+        private static readonly ConcurrentDictionary<Guid, SemaphoreSlim> busy = new ConcurrentDictionary<Guid, SemaphoreSlim>();
+
+        /// <summary>Runs one tool call on its own thread, off Playnite's UI thread, waiting at most the call timeout.</summary>
+        internal JToken Invoke(IntegrationTool tool, JObject arguments, bool write)
         {
             var integration = tool.Owner;
-            var none = write ? " Nothing was changed." : "";
             if (write)
             {
-                if (!gate.IsOpen)
-                {
-                    throw new McpToolException(WriteTool.GateClosedMessage);
-                }
-
-                if (gate.Budget.Remaining < 1)
-                {
-                    throw new McpToolException(
-                        $"No more changes are allowed in the next hour (limit {gate.Budget.MaxChangesPerHour} per hour, set in the Playnite MCP Server settings).{none}");
-                }
+                CheckWrite();
             }
 
             var argumentsJson = (arguments ?? new JObject()).ToString(Formatting.None);
-            var started = Stopwatch.StartNew();
-            if (!integration.Busy.Wait(callTimeout))
+            var slot = busy.GetOrAdd(integration.PluginId, _ => new SemaphoreSlim(1, 1));
+            if (!slot.Wait(callTimeout))
             {
                 throw new McpToolException(
-                    $"The {integration.Title} extension is still busy with an earlier call that has not returned after {Seconds(callTimeout)} seconds. " +
+                    $"The {integration.Title} extension is still busy with an earlier call; this one waited {Seconds(callTimeout)} seconds for it. " +
                     $"Try again later.{(write ? " Nothing was run." : "")}");
+            }
+
+            object reservation = null;
+            Task<string> task;
+            try
+            {
+                if (write)
+                {
+                    // Checked again now that the call's turn has come: while it waited, the server may have restarted or
+                    // other calls may have used the hour's last changes.
+                    CheckWrite();
+                    reservation = gate.Budget.Reserve(1) ?? throw new McpToolException(NoBudgetMessage());
+                }
+
+                task = Task.Factory.StartNew(() => (string)integration.Invoke.Invoke(integration.Target, new object[] { tool.Tool, argumentsJson }),
+                    CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+            }
+            catch
+            {
+                gate.Budget.Release(reservation);
+                slot.Release();
+                throw;
             }
 
             var callId = Guid.NewGuid().ToString("N").Substring(0, 12);
             var state = new CallState();
-            Task<string> task;
-            try
-            {
-                task = Task.Run(() => (string)integration.Invoke.Invoke(integration.Target, new object[] { tool.Tool, argumentsJson }));
-            }
-            catch
-            {
-                integration.Busy.Release();
-                throw;
-            }
-
             task.ContinueWith(t =>
             {
-                integration.Busy.Release();
+                slot.Release();
                 _ = t.Exception; // observed here, so a late failure is not reported as unobserved
-                // The caller gave up waiting: a write that succeeded later is still charged and journaled.
-                if (Interlocked.CompareExchange(ref state.State, CallFinished, CallPending) == CallAbandoned && write && t.Status == TaskStatus.RanToCompletion)
+                if (Interlocked.CompareExchange(ref state.State, CallFinished, CallPending) == CallAbandoned)
                 {
-                    Record(tool, callId, arguments, t.Result, afterTimeout: true);
+                    // The caller gave up waiting: a write that succeeds later is still counted and journaled.
+                    if (t.Status == TaskStatus.RanToCompletion)
+                    {
+                        if (write)
+                        {
+                            Journal(tool, callId, arguments, t.Result, afterTimeout: true);
+                        }
+                    }
+                    else
+                    {
+                        gate.Budget.Release(reservation);
+                        logger.Warn(t.Exception == null ? null : Unwrap(t.Exception), $"MCP extension integration tool {tool.Name} failed after its timeout.");
+                    }
                 }
             }, TaskContinuationOptions.ExecuteSynchronously);
 
-            var left = callTimeout - started.Elapsed;
             var finished = false;
             try
             {
-                finished = task.Wait(left > TimeSpan.Zero ? left : TimeSpan.Zero);
+                finished = task.Wait(callTimeout);
             }
             catch (AggregateException)
             {
@@ -546,38 +649,61 @@ namespace PlayniteMcp.Tools
             // Finished, possibly just after the wait ran out.
             if (task.IsFaulted || task.IsCanceled)
             {
+                gate.Budget.Release(reservation);
                 throw ToToolError(task.Exception ?? (Exception)new TaskCanceledException(), integration.Title, tool.Name);
             }
 
             var result = task.Result;
             if (write)
             {
-                Record(tool, callId, arguments, result, afterTimeout: false);
+                Journal(tool, callId, arguments, result, afterTimeout: false);
             }
 
+            var also = write ? " Its change, if any, is recorded in the change journal." : "";
             if (result == null)
             {
-                throw new McpToolException($"The {integration.Title} extension returned no result.{(write ? " Its change, if any, is recorded in the change journal." : "")}");
+                throw new McpToolException($"The {integration.Title} extension returned no result.{also}");
+            }
+
+            if (result.Length > MaxResultLength)
+            {
+                logger.Warn($"MCP extension integration tool {tool.Name} returned {result.Length} characters.");
+                throw new McpToolException($"The {integration.Title} extension returned a result of {result.Length} characters, more than the {MaxResultLength} allowed.{also}");
             }
 
             try
             {
-                ParseJson(result);
+                // Passed on as compact, strict JSON: the extension's JSON library may accept more than clients do.
+                return ParseJson(result);
             }
             catch (JsonException e)
             {
                 logger.Warn($"MCP extension integration tool {tool.Name} returned invalid JSON: {e.Message}");
-                throw new McpToolException($"The {integration.Title} extension returned a result that is not valid JSON." +
-                    (write ? " Its change, if any, is recorded in the change journal." : ""));
+                throw new McpToolException($"The {integration.Title} extension returned a result that is not valid JSON.{also}");
+            }
+        }
+
+        private void CheckWrite()
+        {
+            if (!gate.IsOpen)
+            {
+                throw new McpToolException(WriteTool.GateClosedMessage);
             }
 
-            return new RawJson(result);
+            if (gate.Budget.Remaining < 1)
+            {
+                throw new McpToolException(NoBudgetMessage());
+            }
         }
+
+        private string NoBudgetMessage() =>
+            $"No more changes are allowed in the next hour (limit {gate.Budget.MaxChangesPerHour} per hour, set in the Playnite MCP Server settings). Nothing was run.";
 
         /// <summary>Largest result copied into the change journal; longer ones are left out.</summary>
         public const int MaxJournaledResult = 8 * 1024;
 
-        private void Record(IntegrationTool tool, string callId, JObject arguments, string result, bool afterTimeout)
+        /// <summary>Journals a write call that returned; its change was counted when the call started.</summary>
+        private void Journal(IntegrationTool tool, string callId, JObject arguments, string result, bool afterTimeout)
         {
             try
             {
@@ -616,7 +742,6 @@ namespace PlayniteMcp.Tools
                     entry["after_timeout"] = true;
                 }
 
-                gate.Budget.Record(1);
                 gate.Journal(new[] { entry });
             }
             catch (Exception e)
