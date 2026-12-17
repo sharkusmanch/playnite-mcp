@@ -131,9 +131,10 @@ namespace PlayniteMcp.Tests
                     Select(view, (string)tab.Header);
                     foreach (var b in Descendants(tab).SelectMany(Bindings))
                     {
-                        if (b.ParentBinding.ElementName != null)
+                        var binding = b.ParentBinding;
+                        if (binding.ElementName != null || binding.RelativeSource != null || binding.Source != null)
                         {
-                            continue; // a label's target, checked below
+                            continue; // not the view model: a label's target (checked below) or the theme's own bindings
                         }
 
                         bound.Add(b.ParentBinding.Path?.Path);
