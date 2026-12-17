@@ -46,6 +46,13 @@ namespace PlayniteMcp.Tools
         /// <summary>How long an extension may take to return its descriptor.</summary>
         public static readonly TimeSpan DefaultDiscoveryTimeout = TimeSpan.FromSeconds(10);
 
+        /// <summary>Keywords an inputSchema may not have at its top level.</summary>
+        public static readonly string[] TopLevelCombinators = { "oneOf", "anyOf", "allOf" };
+
+        public const string CombinatorReason =
+            "'inputSchema' can't use oneOf/anyOf/allOf at the top level (Claude's API rejects such tools); " +
+            "describe alternatives in property descriptions and check them in InvokeMcpTool.";
+
         public static readonly Regex NamespacePattern = new Regex(@"^[a-z][a-z0-9_]{1,30}\z", RegexOptions.CultureInvariant);
         public static readonly Regex ToolNamePattern = new Regex(@"^[a-z][a-z0-9_]{0,30}\z", RegexOptions.CultureInvariant);
 
@@ -487,6 +494,14 @@ namespace PlayniteMcp.Tools
                 if (schema == null || schema["type"]?.Type != JTokenType.String || (string)schema["type"] != "object")
                 {
                     integration.SkippedTools.Add(Pair(label, "'inputSchema' must be a JSON Schema object with \"type\": \"object\"."));
+                    continue;
+                }
+
+                // Claude's API refuses a tool whose input schema combines alternatives at the top level, so such a tool
+                // would look healthy here and fail in every Claude client.
+                if (TopLevelCombinators.Any(k => schema.Property(k) != null))
+                {
+                    integration.SkippedTools.Add(Pair(label, CombinatorReason));
                     continue;
                 }
 

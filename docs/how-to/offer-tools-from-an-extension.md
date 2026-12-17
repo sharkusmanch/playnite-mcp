@@ -116,6 +116,31 @@ Points to keep:
 - **Answer within 60 seconds.** Longer calls are reported to the client as timed out, though your method keeps running. Calls to your extension never overlap, so a slow call also delays the next one.
 - **Return what changed** from a write tool, old and new values: the result goes into Playnite MCP's change journal (up to 8 KB), the only record of the change there.
 
+### Exactly one of two arguments
+
+JSON Schema could say "exactly one of these" with `oneOf` at the top of `inputSchema`, but Claude's API rejects such tools, so Playnite MCP skips them. Make both properties optional, say the rule in their descriptions, and check it yourself:
+
+```csharp
+// In the descriptor: neither property is required.
+inputSchema = new
+{
+    type = "object",
+    properties = new
+    {
+        app = new { type = "integer", description = "Steam app id. Give this or playnite_id, not both." },
+        playnite_id = new { type = "string", description = "Playnite game id. Give this or app, not both." }
+    }
+}
+
+// In InvokeMcpTool, after parsing the arguments:
+if ((args.app == null) == (args.playnite_id == null))
+{
+    throw new ArgumentException("Give exactly one of 'app' or 'playnite_id'. Nothing was changed.");
+}
+```
+
+`args.app` is an `int?` here, so a missing argument is `null`.
+
 ## 2. Install and check it
 
 1. Build your extension, install it in Playnite with Playnite MCP Server 1.2.0 or later, and restart Playnite. Integrations are found when the MCP server starts.
