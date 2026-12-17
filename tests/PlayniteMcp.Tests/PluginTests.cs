@@ -115,7 +115,7 @@ namespace PlayniteMcp.Tests
             Assert.That(tools.Select(t => (string)t["name"]), Is.EqualTo(new[]
             {
                 "get_library_stats", "get_library_health", "list_notifications", "search_games", "get_game", "fetch_metadata", "list_values", "get_recently_played", "get_most_played",
-                "get_playnite_info", "list_extension_actions", "run_extension_action", "get_running_game", "get_selected_games", "list_emulators", "find_duplicates", "find_metadata_gaps", "set_completion_status", "add_tags", "remove_tags", "rename_value", "merge_values", "delete_values", "set_favorite", "set_hidden", "set_user_score", "append_note",
+                "get_playnite_info", "list_extension_actions", "run_extension_action", "list_extension_integrations", "get_running_game", "get_selected_games", "list_emulators", "find_duplicates", "find_metadata_gaps", "set_completion_status", "add_tags", "remove_tags", "rename_value", "merge_values", "delete_values", "set_favorite", "set_hidden", "set_user_score", "append_note",
                 "update_game_metadata", "set_game_image", "remove_games", "list_filter_presets", "save_filter_preset", "delete_filter_presets",
                 "apply_filter_preset", "select_games", "dismiss_notifications", "list_import_exclusions", "add_import_exclusions", "remove_import_exclusions", "update_library",
                 "get_install_status", "install_game", "uninstall_game", "start_game", "add_game"
@@ -163,6 +163,43 @@ namespace PlayniteMcp.Tests
             Assert.That((string)Rpc(port, "tok", "{\"id\":1,\"method\":\"initialize\"}")["result"]["instructions"], Does.Not.Contain("Extension actions are currently disabled"));
             // The tool itself now runs, and refuses the unknown action.
             Assert.That((string)Rpc(port, "tok", call)["result"]["content"][0]["text"], Does.Contain("No item has action '0000000000'"));
+        }
+
+        [Test]
+        public void ExtensionIntegrations_AreFoundAtStart_AndTheirWritesNeedTheNewSetting()
+        {
+            var extension = new IntegrationPlugin(playnite.Api);
+            extension.Body = (tool, args) => "{\"tool\":\"" + tool + "\",\"args\":" + args + "}";
+            playnite.Api.Addons.Plugins.Returns(_ => new List<Playnite.SDK.Plugins.Plugin> { extension });
+            Load(writes: true);
+            plugin.OnApplicationStarted(null);
+            Assert.That(Saved().AllowExtensionIntegrations, Is.False);
+            Assert.That(ViewModel().AllowExtensionIntegrations, Is.False);
+
+            var tools = Rpc(port, "tok", "{\"id\":1,\"method\":\"tools/list\"}")["result"]["tools"];
+            Assert.That(tools.Select(t => (string)t["name"]).Skip(tools.Count() - 2), Is.EqualTo(new[] { "graphics_profiles_status", "graphics_profiles_import" }));
+            var instructions = (string)Rpc(port, "tok", "{\"id\":1,\"method\":\"initialize\"}")["result"]["instructions"];
+            Assert.That(instructions, Does.Contain("Extension integrations' write tools are currently disabled").And.Contain("Graphics Profiles (graphics_profiles_*)"));
+
+            var status = "{\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"graphics_profiles_status\",\"arguments\":{\"app\":5}}}";
+            Assert.That((string)Rpc(port, "ro", status)["result"]["content"][0]["text"], Is.EqualTo("{\"tool\":\"status\",\"args\":{\"app\":5}}"));
+            var import = "{\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"graphics_profiles_import\",\"arguments\":{\"values\":{}}}}";
+            Assert.That((string)Rpc(port, "tok", import)["result"]["content"][0]["text"], Is.EqualTo(McpHandler.IntegrationsDisabledMessage));
+
+            var settings = ViewModel();
+            settings.AllowExtensionIntegrations = true;
+            settings.EndEdit();
+            Assert.That(Saved().AllowExtensionIntegrations, Is.True);
+            Assert.That(ViewModel().AllowExtensionIntegrations, Is.True);
+            Assert.That((string)Rpc(port, "tok", "{\"id\":1,\"method\":\"initialize\"}")["result"]["instructions"], Does.Not.Contain("Extension integrations' write tools are currently disabled"));
+            Assert.That((bool)Rpc(port, "tok", import)["result"]["isError"], Is.False);
+            var journal = File.ReadAllLines(Path.Combine(data.Path, "91541e68-421b-45d8-9e16-aa33d1ff269b", "changes.jsonl"));
+            Assert.That((string)Json.Parse(journal.Single())["tool"], Is.EqualTo("graphics_profiles_import"));
+
+            var listed = Rpc(port, "tok", "{\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"list_extension_integrations\"}}");
+            var info = Json.Parse((string)listed["result"]["content"][0]["text"]);
+            Assert.That((string)info["integrations"][0]["namespace"], Is.EqualTo("graphics_profiles"));
+            Assert.That((bool)info["write_tools_enabled"], Is.True);
         }
 
         [Test]

@@ -56,22 +56,68 @@ namespace PlayniteMcp.Mcp
         private const string ExtensionActionsAndWritesDisabledNote =
             "[Disabled: requires \"Allow modifications\" and \"Allow extension actions\" in the Playnite MCP Server extension settings.] ";
 
+        public const string IntegrationsDisabledMessage =
+            "Extension integrations are disabled. Ask the user to enable \"Allow extension integrations\" in Playnite: " +
+            "Add-ons > Extensions settings > Generic > Playnite MCP Server, then save. Nothing was run.";
+
+        public const string IntegrationsAndWritesDisabledMessage =
+            "Extension integrations are disabled. Ask the user to enable both \"Allow modifications\" and \"Allow extension integrations\" in Playnite: " +
+            "Add-ons > Extensions settings > Generic > Playnite MCP Server, then save. Nothing was run.";
+
+        private const string IntegrationsDisabledNote =
+            "[Disabled: requires \"Allow extension integrations\" in the Playnite MCP Server extension settings.] ";
+
+        private const string IntegrationsAndWritesDisabledNote =
+            "[Disabled: requires \"Allow modifications\" and \"Allow extension integrations\" in the Playnite MCP Server extension settings.] ";
+
         private readonly string serverVersion;
         private readonly string instructions;
         private readonly bool allowWrites;
         private readonly bool allowGameControl;
         private readonly bool allowExtensionActions;
-        private readonly Dictionary<string, IMcpTool> tools;
+        private readonly bool allowExtensionIntegrations;
+        private readonly IMcpToolSource extraTools;
+        private readonly Dictionary<string, IMcpTool> builtIn;
+        private readonly Lazy<Dictionary<string, IMcpTool>> allTools;
 
+        /// <param name="extraTools">Tools found later (extension integrations). Asked for on the first request that needs them, so
+        /// finding them never delays the server's start. A name a tool already has is skipped.</param>
         public McpHandler(string serverVersion, string instructions, bool allowWrites, IEnumerable<IMcpTool> tools, bool allowGameControl = false,
-            bool allowExtensionActions = false)
+            bool allowExtensionActions = false, bool allowExtensionIntegrations = false, IMcpToolSource extraTools = null)
         {
             this.serverVersion = serverVersion;
             this.instructions = instructions;
             this.allowWrites = allowWrites;
             this.allowGameControl = allowGameControl;
             this.allowExtensionActions = allowExtensionActions;
-            this.tools = tools.ToDictionary(t => t.Name);
+            this.allowExtensionIntegrations = allowExtensionIntegrations;
+            this.extraTools = extraTools;
+            builtIn = tools.ToDictionary(t => t.Name);
+            allTools = new Lazy<Dictionary<string, IMcpTool>>(CombineTools);
+        }
+
+        private Dictionary<string, IMcpTool> tools => allTools.Value;
+
+        private Dictionary<string, IMcpTool> CombineTools()
+        {
+            if (extraTools == null)
+            {
+                return builtIn;
+            }
+
+            var combined = new Dictionary<string, IMcpTool>(builtIn);
+            foreach (var tool in extraTools.Tools ?? new List<IMcpTool>())
+            {
+                if (combined.ContainsKey(tool.Name))
+                {
+                    logger.Warn($"MCP: skipped a second tool named {tool.Name}.");
+                    continue;
+                }
+
+                combined.Add(tool.Name, tool);
+            }
+
+            return combined;
         }
 
         /// <summary>Why a tool is disabled for this connection, as a note before its description; null when it can run.</summary>
@@ -85,6 +131,13 @@ namespace PlayniteMcp.Mcp
             if (!canWrite)
             {
                 return ReadOnlyAccessNote;
+            }
+
+            if (tool is IMcpIntegrationWriteTool)
+            {
+                return allowExtensionIntegrations
+                    ? (allowWrites ? null : WritesDisabledNote)
+                    : (allowWrites ? IntegrationsDisabledNote : IntegrationsAndWritesDisabledNote);
             }
 
             if (tool is IMcpExtensionActionTool)
@@ -174,8 +227,14 @@ namespace PlayniteMcp.Mcp
                     ["name"] = "playnite",
                     ["version"] = serverVersion
                 },
-                ["instructions"] = canWrite ? instructions : instructions + " This connection uses the read-only access token: write tools will refuse to run."
+                ["instructions"] = canWrite ? AllInstructions() : AllInstructions() + " This connection uses the read-only access token: write tools will refuse to run."
             };
+        }
+
+        private string AllInstructions()
+        {
+            var extra = extraTools?.Instructions;
+            return string.IsNullOrEmpty(extra) ? instructions : instructions + " " + extra;
         }
 
         private JObject ListTools(bool canWrite)
@@ -226,6 +285,11 @@ namespace PlayniteMcp.Mcp
                 return ToolResult(allowWrites ? ExtensionActionsDisabledMessage : ExtensionActionsAndWritesDisabledMessage, isError: true);
             }
 
+            if (tool is IMcpIntegrationWriteTool && !allowExtensionIntegrations)
+            {
+                return ToolResult(allowWrites ? IntegrationsDisabledMessage : IntegrationsAndWritesDisabledMessage, isError: true);
+            }
+
             if (tool is IMcpWriteTool && !allowWrites)
             {
                 return ToolResult(tool is IMcpGameControlTool ? GameControlAndWritesDisabledMessage : WritesDisabledMessage, isError: true);
@@ -240,14 +304,18 @@ namespace PlayniteMcp.Mcp
 
             var arguments = argumentsToken as JObject ?? new JObject();
 
-            // Report typos instead of silently ignoring a filter the model thinks it applied.
-            var known = (tool.InputSchema["properties"] as JObject)?.Properties().Select(p => p.Name).ToList() ?? new List<string>();
-            var unknown = arguments.Properties().Select(p => p.Name).Where(n => !known.Contains(n)).ToList();
-            if (unknown.Count > 0)
+            // Other extensions validate their own arguments against their own schemas.
+            if (!(tool is IMcpIntegrationTool))
             {
-                return ToolResult(
-                    $"Unknown argument(s): {string.Join(", ", unknown)}. Valid arguments: {string.Join(", ", known)}.",
-                    isError: true);
+                // Report typos instead of silently ignoring a filter the model thinks it applied.
+                var known = (tool.InputSchema["properties"] as JObject)?.Properties().Select(p => p.Name).ToList() ?? new List<string>();
+                var unknown = arguments.Properties().Select(p => p.Name).Where(n => !known.Contains(n)).ToList();
+                if (unknown.Count > 0)
+                {
+                    return ToolResult(
+                        $"Unknown argument(s): {string.Join(", ", unknown)}. Valid arguments: {string.Join(", ", known)}.",
+                        isError: true);
+                }
             }
 
             try

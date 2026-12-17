@@ -90,6 +90,10 @@
             <TextBlock Margin="0,6,0,0" TextWrapping="Wrap" Opacity="0.75"
                        Text="Lets connected AI assistants run items from other extensions' menus (main menu and game menu), as if you clicked them here. Needs &quot;Allow modifications&quot; too, and the full-access token. These items do whatever their extension does, and their changes cannot be undone from the journal. Dialogs they open are closed unanswered (cancelled) unless the assistant asks to leave them for you. When off, assistants can still list the items but not run them." />
 
+            <CheckBox Content="Allow extension integrations" IsChecked="{Binding AllowExtensionIntegrations}" Margin="0,20,0,0" />
+            <TextBlock Margin="0,6,0,0" TextWrapping="Wrap" Opacity="0.75"
+                       Text="Other extensions can offer their own tools to connected AI assistants. Their read tools always work. This option lets assistants use their write tools too; those need &quot;Allow modifications&quot; and the full-access token as well. They do whatever their extension does: each successful call is recorded in changes.jsonl and counts as one change per hour, but cannot be undone from the journal. When off, assistants still see these tools, but they refuse to run." />
+
             <CheckBox Content="Allow game control (install, uninstall, start)" IsChecked="{Binding AllowGameControl}" Margin="0,20,0,0" />
             <TextBlock Margin="0,6,0,0" TextWrapping="Wrap" Opacity="0.75"
                        Text="Lets connected AI assistants install, uninstall and start games on this PC. Needs &quot;Allow modifications&quot; too, and the full-access token. Steam games are installed and uninstalled silently through the running Steam client (an unofficial method); other launchers may show a dialog here that someone has to confirm. Uninstalling deletes the game's files. When off, assistants still see these tools, but they refuse to run and tell the assistant to ask you to enable this option." />

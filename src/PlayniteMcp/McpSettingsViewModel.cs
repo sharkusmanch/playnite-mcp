@@ -22,6 +22,7 @@ namespace PlayniteMcp
         private bool allowModifications;
         private bool allowGameControl;
         private bool allowExtensionActions;
+        private bool allowExtensionIntegrations;
         private string defaultSteamLibrary;
         private int maxChangesPerHour;
 
@@ -107,6 +108,12 @@ namespace PlayniteMcp
             set => SetValue(ref allowExtensionActions, value);
         }
 
+        public bool AllowExtensionIntegrations
+        {
+            get => allowExtensionIntegrations;
+            set => SetValue(ref allowExtensionIntegrations, value);
+        }
+
         public string DefaultSteamLibrary
         {
             get => defaultSteamLibrary;
@@ -186,6 +193,7 @@ namespace PlayniteMcp
             settings.AllowModifications = AllowModifications;
             settings.AllowGameControl = AllowGameControl;
             settings.AllowExtensionActions = AllowExtensionActions;
+            settings.AllowExtensionIntegrations = AllowExtensionIntegrations;
             settings.DefaultSteamLibrary = string.IsNullOrWhiteSpace(DefaultSteamLibrary) ? null : DefaultSteamLibrary.Trim();
             settings.MaxChangesPerHour = MaxChangesPerHour;
             plugin.ApplySettings(settings);
@@ -242,6 +250,7 @@ namespace PlayniteMcp
             AllowModifications = settings.AllowModifications;
             AllowGameControl = settings.AllowGameControl;
             AllowExtensionActions = settings.AllowExtensionActions;
+            AllowExtensionIntegrations = settings.AllowExtensionIntegrations;
             DefaultSteamLibrary = settings.DefaultSteamLibrary;
             MaxChangesPerHour = settings.MaxChangesPerHour;
         }
