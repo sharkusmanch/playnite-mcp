@@ -324,6 +324,35 @@ namespace PlayniteMcp.Tests
             }));
         }
 
+        [TestCase("oneOf")]
+        [TestCase("anyOf")]
+        [TestCase("allOf")]
+        public void TopLevelCombinatorsInTheSchema_SkipTheTool(string keyword)
+        {
+            var schema = "{'type':'object','properties':{'app':{'type':'integer'},'playnite_id':{'type':'string'}}," +
+                "'" + keyword + "':[{'required':['app']},{'required':['playnite_id']}]}";
+            var tools = Tool("ok") + ",{'name':'status','description':'Shows a profile.','access':'read','inputSchema':" + schema + "}";
+            var found = Discover(With(Descriptor(tools))).Result.Integrations.Single();
+            Assert.That(found.Tools.Select(t => t.Name), Is.EqualTo(new[] { "graphics_profiles_ok" }));
+            Assert.That(found.SkippedTools.Single(), Is.EqualTo(new KeyValuePair<string, string>("status",
+                "'inputSchema' can't use oneOf/anyOf/allOf at the top level (Claude's API rejects such tools); " +
+                "describe alternatives in property descriptions and check them in InvokeMcpTool.")));
+        }
+
+        [Test]
+        public void CombinatorsInsideProperties_AreAllowed()
+        {
+            var schema = "{'type':'object','properties':{" +
+                "'target':{'oneOf':[{'type':'integer'},{'type':'string'}],'description':'App id or game id.'}," +
+                "'values':{'type':'object','additionalProperties':{'anyOf':[{'type':'string'},{'type':'number'}]}}," +
+                "'mode':{'allOf':[{'type':'string'},{'enum':['a','b']}]}}}";
+            var tools = "{'name':'status','description':'Shows a profile.','access':'read','inputSchema':" + schema + "}";
+            var found = Discover(With(Descriptor(tools))).Result.Integrations.Single();
+            Assert.That(found.Tools.Single().Name, Is.EqualTo("graphics_profiles_status"));
+            Assert.That(found.SkippedTools, Is.Empty);
+            Assert.That(found.Tools.Single().InputSchema["properties"]["target"]["oneOf"], Is.Not.Null, "passed on unchanged");
+        }
+
         [Test]
         public void NamesOfBuiltInTools_AreSkipped()
         {
