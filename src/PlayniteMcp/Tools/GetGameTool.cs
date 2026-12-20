@@ -165,7 +165,8 @@ namespace PlayniteMcp.Tools
                 return value;
             }
 
-            return value.Substring(value.LastIndexOfAny(new[] { '\\', '/' }) + 1);
+            var name = value.Substring(value.LastIndexOfAny(new[] { '\\', '/' }) + 1);
+            return name.Length == 0 ? null : name;
         }
 
         private static string LibraryName(IPlayniteAPI api, Game game)
