@@ -90,6 +90,23 @@ namespace PlayniteMcp.Tests
         }
 
         [Test]
+        public void Images_NameTheLibraryFilesOrUrls_AndOmitUnsetSlots()
+        {
+            var game = playnite.Game("Pics", g =>
+            {
+                g.CoverImage = "abc\\cover.png";
+                g.BackgroundImage = "https://example.com/bg.jpg";
+            });
+            var bare = playnite.Game("Bare");
+
+            var result = tool.Run("{'ids':['" + game.Id + "','" + bare.Id + "']}");
+            var rows = result["games"].Cast<JObject>().ToList();
+
+            Assert.That(rows[0]["images"].Compact(), Is.EqualTo(Json.Parse("{'cover':'cover.png','background':'https://example.com/bg.jpg'}").Compact()));
+            Assert.That(rows[1]["images"], Is.Null);
+        }
+
+        [Test]
         public void Launch_ShowsActionsRomsAndWhichScriptsAreSet_NeverTheirCode()
         {
             var emulator = new Emulator("RetroArch") { CustomProfiles = new ObservableCollection<CustomEmulatorProfile> { new CustomEmulatorProfile { Name = "SNES" } } };
