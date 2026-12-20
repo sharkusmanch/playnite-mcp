@@ -100,6 +100,15 @@ namespace PlayniteMcp.Tools
             LibraryIndex.AddIfSet(row, "store_id", game.PluginId == Guid.Empty ? null : game.GameId);
             LibraryIndex.AddIfSet(row, "library", LibraryName(api, game));
 
+            var images = new JObject();
+            LibraryIndex.AddIfSet(images, "cover", ImageName(game.CoverImage));
+            LibraryIndex.AddIfSet(images, "background", ImageName(game.BackgroundImage));
+            LibraryIndex.AddIfSet(images, "icon", ImageName(game.Icon));
+            if (images.Count > 0)
+            {
+                row["images"] = images;
+            }
+
             // The compact row caps genres at 4; details get them all.
             LibraryIndex.AddIfSet(row, "genres", index.Names(ValueField.Genres, game));
             LibraryIndex.AddIfSet(row, "release_date", LibraryIndex.FormatReleaseDate(game.ReleaseDate));
@@ -141,6 +150,22 @@ namespace PlayniteMcp.Tools
             }
 
             return row;
+        }
+
+        /// <summary>The file name of a library image (its path is "&lt;game id&gt;\\&lt;file&gt;"); a URL is returned as it is.</summary>
+        private static string ImageName(string value)
+        {
+            if (string.IsNullOrWhiteSpace(value))
+            {
+                return null;
+            }
+
+            if (value.StartsWith("http://", StringComparison.OrdinalIgnoreCase) || value.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+            {
+                return value;
+            }
+
+            return value.Substring(value.LastIndexOfAny(new[] { '\\', '/' }) + 1);
         }
 
         private static string LibraryName(IPlayniteAPI api, Game game)
