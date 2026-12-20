@@ -3,7 +3,9 @@ using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Linq;
 using Newtonsoft.Json.Linq;
+using NSubstitute;
 using NUnit.Framework;
+using Playnite.SDK.Plugins;
 using Playnite.SDK.Models;
 using PlayniteMcp.Mcp;
 using PlayniteMcp.Tools;
@@ -63,6 +65,28 @@ namespace PlayniteMcp.Tests
                 'play_history':{'playtime_seconds':0,'play_count':0,'added':'2023-01-05'},
                 'settings':{'enable_system_hdr':false,'include_library_plugin_action':" + game.IncludeLibraryPluginAction.ToString().ToLowerInvariant() + @",'override_install_state':false}
                 }").Compact()));
+        }
+
+        [Test]
+        public void ShowsStoreIdAndLibraryName_ForAGameFromALibraryAddOn_AndNeitherForAManualGame()
+        {
+            var steam = Substitute.For<LibraryPlugin>(playnite.Api);
+            steam.Name.Returns("Steam");
+            var steamId = Guid.NewGuid();
+            steam.Id.Returns(steamId);
+            var plugins = new List<Plugin> { steam };
+            playnite.Api.Addons.Plugins.Returns(plugins);
+
+            var fromSteam = playnite.Game("Steamed", g => { g.PluginId = steamId; g.GameId = "1295510"; });
+            var manual = playnite.Game("Manual", g => g.PluginId = Guid.Empty);
+
+            var result = tool.Run("{'ids':['" + fromSteam.Id + "','" + manual.Id + "']}");
+            var rows = result["games"].Cast<JObject>().ToList();
+
+            Assert.That((string)rows[0]["store_id"], Is.EqualTo("1295510"));
+            Assert.That((string)rows[0]["library"], Is.EqualTo("Steam"));
+            Assert.That(rows[1]["store_id"], Is.Null);
+            Assert.That(rows[1]["library"], Is.Null);
         }
 
         [Test]
