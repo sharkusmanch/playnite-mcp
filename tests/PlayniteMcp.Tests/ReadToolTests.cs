@@ -107,6 +107,21 @@ namespace PlayniteMcp.Tests
         }
 
         [Test]
+        public void Images_HandleIconForwardSlashesAndBlankOrTrailingSeparatorValues()
+        {
+            var game = playnite.Game("Mixed", g =>
+            {
+                g.Icon = "abc/icon.ico";
+                g.CoverImage = "abc\\";
+                g.BackgroundImage = "   ";
+            });
+
+            var result = tool.Run("{'ids':['" + game.Id + "']}");
+
+            Assert.That(result["games"].Single()["images"].Compact(), Is.EqualTo(Json.Parse("{'icon':'icon.ico'}").Compact()));
+        }
+
+        [Test]
         public void Launch_ShowsActionsRomsAndWhichScriptsAreSet_NeverTheirCode()
         {
             var emulator = new Emulator("RetroArch") { CustomProfiles = new ObservableCollection<CustomEmulatorProfile> { new CustomEmulatorProfile { Name = "SNES" } } };
