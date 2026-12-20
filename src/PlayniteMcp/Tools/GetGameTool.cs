@@ -96,7 +96,8 @@ namespace PlayniteMcp.Tools
             var row = index.Row(game, new HashSet<string>(LibraryIndex.ExtraFields));
 
             // The library add-on's own id for the game (for Steam, the app id), and which add-on that is.
-            LibraryIndex.AddIfSet(row, "store_id", game.GameId);
+            // Manual games get a random GUID as GameId, which is no store id.
+            LibraryIndex.AddIfSet(row, "store_id", game.PluginId == Guid.Empty ? null : game.GameId);
             LibraryIndex.AddIfSet(row, "library", LibraryName(api, game));
 
             // The compact row caps genres at 4; details get them all.
