@@ -19,7 +19,7 @@
     <PackageReference Include="NSubstitute" Version="5.1.0" />
     <PackageReference Include="System.ValueTuple" Version="4.5.0" />
     <!-- The plugin excludes these at runtime because Playnite supplies them; tests need the same versions. -->
-    <PackageReference Include="PlayniteSDK" Version="6.18.0" />
+    <PackageReference Include="PlayniteSDK" Version="6.20.0" />
     <PackageReference Include="Newtonsoft.Json" Version="10.0.3" NoWarn="NU1903" />
   </ItemGroup>
 
